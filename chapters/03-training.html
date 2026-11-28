@@ -58,7 +58,7 @@ $$\mathscr{L}_{\text{ce}}(w) = -\frac{1}{N}\sum_{n=1}^{N} \log \hat P(Y=y_n\mid 
   <span class="label">Beyond the book · what the gradient of cross-entropy says</span>
   <p>Differentiating the per-sample loss with respect to the logits gives a very simple result:</p>
   $$\frac{\partial \mathscr{L}_{\text{ce}}}{\partial f_z} = \hat P(Y=z\mid X=x) - \mathbb{1}[z = y].$$
-  <p>Predicted probability minus target. Every wrong class is pushed down in proportion to how much probability it took, and the correct class is pushed up by however much it was missing. When the model is confidently right, all gradients are near zero and that sample stops contributing. When it is confidently wrong, the push is strong. The loss itself, \(-\log p_{\text{true}}\), is the "surprise": 0 for certainty, 0.69 for a coin flip, unbounded for a confident mistake.</p>
+  <p>Predicted probability minus target. Every wrong class is pushed down in proportion to how much probability it took, and the correct class is pushed up by however much it was missing. When the model is confidently right, all gradients are near zero and that sample stops contributing. When it is confidently wrong, the push is strong. The loss itself, \(-\log p_{\text{true}}\), is the "surprise": 0 for certainty, 0.69 for a coin flip, unbounded for a confident mistake. In numbers: putting probability 0.4 on the true class costs \(-\ln 0.4 \approx 0.92\), and putting 0.01 on it costs \(4.61\). Each <em>doubling</em> of the true class's probability lowers the loss by the same \(\ln 2 \approx 0.69\), wherever it starts.</p>
 </div>
 
 <div class="demo" data-demo="softmax">

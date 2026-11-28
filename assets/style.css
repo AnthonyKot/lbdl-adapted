@@ -500,3 +500,5 @@ details.more > :last-child { margin-bottom: 0.3rem; }
 .fig-svg .t { font-size: 12px; fill: var(--fg); }
 .fig-svg .s { font-size: 10.5px; fill: var(--fg-muted); }
 .fig-svg .h { font-size: 12px; font-weight: 650; fill: var(--fg); }
+.box.worked { border-color: var(--warn); background: var(--warn-soft); }
+.box.worked > .label { color: var(--warn); }

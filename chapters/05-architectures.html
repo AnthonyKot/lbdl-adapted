@@ -44,6 +44,12 @@
 <p>The simplest deep architecture is the <strong>multi-layer perceptron</strong> (MLP): a sequence of fully connected layers separated by activation functions. For example, an input of size 50 might go through fully connected layers of output size 25, 10 and 2, with ReLUs after the first two. For historical reasons, the number of <em>hidden layers</em> counts the linear layers excluding the last one, so that example has two.</p>
 <p>A key theoretical result is the <strong>universal approximation theorem</strong> (Cybenko, 1989): if the activation \(\sigma\) is continuous and not a polynomial, then any continuous function \(f\) on a compact domain (bounded and including its boundary) can be approximated arbitrarily well, uniformly, by a model of the form \(l_2\circ\sigma\circ l_1\), where \(l_1, l_2\) are affine. That's an MLP with one hidden layer, so it can approximate anything of practical interest, <strong>provided the hidden layer can be made arbitrarily wide</strong>.</p>
 
+<div class="box worked">
+  <span class="label">Worked example · what one hidden layer buys</span>
+  <p>Two cameras measure the position of the same mark, \(x_1\) and \(x_2\). Flag a fault when they disagree by more than ½, in either direction. No single affine score \(a x_1 + b x_2 + c\) can do it: the "OK" region is a band, \(|x_1 - x_2| \le \tfrac12\), with faults on <em>both</em> sides, and a line can only cut the plane in two. Add a hidden layer with two ReLU units,</p>
+  $$h_1 = \operatorname{relu}(x_1 - x_2),\qquad h_2 = \operatorname{relu}(x_2 - x_1),$$
+  <p>and score \(h_1 + h_2 - \tfrac12\), which is \(|x_1 - x_2| - \tfrac12\). Readings (2, 1) give \(h = (1, 0)\) and score +0.5: fault. Readings (1, 2) give \(h = (0, 1)\) and the same +0.5. Readings (1.2, 1.0) give \(h = (0.2, 0)\) and score −0.3: fine. In the hidden coordinates, the decision <em>is</em> a straight line. The hidden layer's job is to bend the space so that the last, linear layer can finish the job. That's §3.5's "warping" demo in miniature.</p>
+</div>
 <div class="demo" data-demo="mlp-hinges">
   <canvas aria-label="A ReLU MLP approximating a function as a sum of hinges"></canvas>
   <div class="readout">
@@ -68,6 +74,10 @@
   <span class="label">Beyond the book · why "universal" doesn't make one hidden layer enough</span>
   <p>The theorem says an approximation <em>exists</em>, but not that it's small or that gradient descent will find it. For general functions of \(n\) inputs, the required width can grow <strong>exponentially in \(n\)</strong>, the curse of dimensionality. Depth is the way out: as §3.5 showed, deep networks can represent many functions with exponentially fewer units by reusing intermediate features. So the theorem is about expressiveness. The practical case for depth is efficiency.</p>
 </div>
+<div class="box worked">
+  <span class="label">Worked example · why the activation can't be a polynomial</span>
+  <p>The theorem demands a <em>non-polynomial</em> activation, and the reason fits in three lines. Suppose \(\sigma(z) = z^2\). Then every hidden unit computes the square of an affine function of \(x\), a quadratic, and any sum of them is still a quadratic, however wide the layer. Quadratics have a zero <em>third finite difference</em>: \(q(x+3) - 3q(x+2) + 3q(x+1) - q(x) = 0\) for every \(x\). For \(f(x) = x^3\) at \(x = 0\), the same combination gives \(27 - 24 + 3 - 0 = 6\). Since the four coefficients add up to 8 in absolute value, any network within \(\varepsilon\) of \(x^3\) everywhere on \([0, 3]\) would need \(8\varepsilon \ge 6\), so its error is at least 0.75, no matter how many units it has. ReLU escapes because each unit adds a new kink, so wider layers really are more expressive.</p>
+</div>
 
 <figure class="archfig"><div class="row"><div class="arch">
 <div class="io">X<span class=dim>50</span></div><div class="l t">fully-conn<span class=dim>25</span></div><div class="l">relu</div><div class="l t">fully-conn<span class=dim>10</span></div><div class="l">relu</div><div class="l t">fully-conn<span class=dim>2</span></div><div class="io">Y</div>
@@ -89,6 +99,10 @@
 <figure class="archfig"><div class="row"><div class="arch">
 <div class="io">X<span class=dim>1×28×28</span></div><div class="l t">conv-2d<small>k=5</small><span class=dim>32×24×24</span><span class=note>feature extractor (convolutional)</span></div><div class="l">maxpool<small>k=3</small><span class=dim>32×8×8</span></div><div class="l">relu</div><div class="l t">conv-2d<small>k=5</small><span class=dim>64×4×4</span></div><div class="l">maxpool<small>k=2</small><span class=dim>64×2×2</span></div><div class="l">relu</div><div class="l">reshape<span class=dim>256</span></div><div class="l t">fully-conn<span class=dim>200</span><span class=note>classifier (an MLP)</span></div><div class="l">relu</div><div class="l t">fully-conn<span class=dim>10</span></div><div class="io">P̂(Y)</div>
 </div></div><figcaption>After Fig. 5.2. A small LeNet-like network for 28×28 handwritten digits. The convolutional half reduces 784 pixels to 256 features. The second half is a one-hidden-layer MLP producing 10 logits.</figcaption></figure>
+<div class="box worked">
+  <span class="label">Worked example · how much of the digit one final cell sees</span>
+  <p>Trace one of the four final 64×2×2 positions backwards along one axis (§4.2). It came from a 2-wide max-pool, so it covers 2 positions of the second convolution. Each of those reads 5 positions of the first pooled map, and the two windows overlap, so together they cover 6. Each pooled position came from a 3-wide pool, so 6 × 3 = 18 positions of the first convolution. Each of those sees 5 pixels, so in total 18 + 4 = <b>22 pixels</b>. In 2D, every final feature looks at a <b>22×22</b> window of the 28×28 digit. Neighbouring final cells are shifted by 3 × 2 = 6 pixels. They overlap heavily but still differ, which is what lets the classifier tell "stroke at the top" from "stroke at the bottom".</p>
+</div>
 <p>The convolutional half reduces the 784 input pixels to a 256-dimensional feature vector. The second half is a one-hidden-layer perceptron that maps those features to 10 class scores. This blueprint was reused by many models that are essentially larger versions, such as <strong>AlexNet</strong> (Krizhevsky et al., 2012, 60 million parameters, the 2012 breakthrough from the foreword) and the <strong>VGG</strong> family (Simonyan &amp; Zisserman, 2014, up to 138 million).</p>
 
 <h3>Residual networks</h3>
@@ -247,6 +261,10 @@
 <h3>Vision Transformer</h3>
 <p>Transformers have also been applied to image classification with the <strong>Vision Transformer</strong> (ViT, Dosovitskiy et al., 2020). It cuts the three-channel image into \(M\) patches of \(P\times P\) pixels and flattens each one, giving a sequence \(X_1,\dots,X_M\) of shape \(M\times 3P^2\). That sequence is multiplied by a trainable matrix \(W^E\) of shape \(3P^2\times D\) to give an \(M\times D\) sequence. One extra trainable vector \(E_0\) is placed in front, and the resulting \((M+1)\times D\) sequence \(E_0,\dots,E_M\), plus positional encodings, goes through a stack of self-attention and feed-forward blocks.</p>
 <p>The first output, \(Z_0\), corresponds to \(E_0\) and isn't tied to any part of the image. A two-hidden-layer MLP turns it into the final \(C\) logits. This kind of token, added purely for reading out a prediction, was introduced with BERT (Devlin et al., 2018) and is called a <strong>CLS token</strong>.</p>
+<div class="box worked">
+  <span class="label">Worked example · two ways to summarize an image</span>
+  <p>Compare how ResNet-50 and ViT turn a grid of features into one vector for the classifier. ResNet's average pool gives each of its 7×7 = 49 final positions the same fixed weight, \(1/49\), whatever the image. A busy background counts as much as the object. ViT's CLS token instead <em>attends</em> to the patches in every layer, so its weights are learned and depend on the image: it can listen mostly to the patches that matter for this picture, and refine what it gathers block after block. A learned, input-dependent average versus a fixed one: that's the whole difference, and it's the same idea as attention pooling (§4.4).</p>
+</div>
 
 <figure class="archfig"><div class="row"><div class="arch">
 <div class="io">image<span class=dim>3×H×W</span></div><div class="l">cut into P×P patches<span class=dim>M×3P²</span></div><div class="l t">× W<sub>E</sub><span class=dim>M×D</span></div><div class="l t">prepend E₀ (CLS)<span class=dim>(M+1)×D</span></div><div class="l">+ pos-enc</div><div class="grp rep"><div class="l t">self-att block</div><div class="l t">ffw block</div><div class="x">×N</div></div><div class="l">take Z₀<span class=dim>D</span><span class=note>image encoder ends here</span></div><div class="l t">fully-conn</div><div class="l">gelu</div><div class="l t">fully-conn</div><div class="l">gelu</div><div class="l t">fully-conn<span class=dim>C</span><span class=note>MLP readout</span></div><div class="io">P̂(Y)</div>
