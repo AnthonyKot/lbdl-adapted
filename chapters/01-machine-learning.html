@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>1 · Machine Learning — The Little Book of Deep Learning (adapted)</title>
+<script>try{var t=localStorage.getItem("lbdl-theme");if(t)document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+<link rel="stylesheet" href="../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/style.css">
+<script defer src="../assets/vendor/katex/katex.min.js"></script>
+<script defer src="../assets/vendor/katex/contrib/auto-render.min.js"></script>
+<script defer src="../assets/book.js"></script>
+<script defer src="../assets/demos/basis-regression.js"></script>
+</head>
+<body>
+
+<header class="topbar">
+  <a class="title" href="../index.html">Little Book of Deep Learning</a>
+  <span>Ch. 1</span>
+  <span class="spacer"></span>
+  <button class="theme-toggle" type="button">Theme</button>
+  <div class="progress"></div>
+</header>
+
+<main>
+<p class="kicker">Part I · Foundations · Chapter 1</p>
+<h1>Machine Learning</h1>
+<p class="lede">What a model is, what training does, why fitting the training data isn't the goal, and the few kinds of problem everything else in the book reduces to.</p>
+
+<div class="legend-note">
+  This is an adapted edition. Plain text follows the original book.
+  <span class="chip added">Beyond the book</span> marks material I added or expanded,
+  <span class="chip modern">In today's systems</span> connects an idea to current models, and
+  <span class="chip intuition">Intuition</span> gives a mental model for a formal point.
+</div>
+
+<p>Deep learning grew out of <strong>statistical machine learning</strong>, the study of methods that learn representations from data. Its techniques come from <em>artificial neural networks</em>, and "deep" refers to one structural fact: the models are long <strong>compositions of mappings</strong>, many simple functions applied one after another, \(f = f_L \circ \dots \circ f_2 \circ f_1\). Depth turned out to perform much better than width alone.</p>
+<p>These models are modular, versatile and scale well. That has produced so many specialized methods and software tools that deep learning is now a large technical field of its own.</p>
+
+<h2 id="learning">1.1 Learning from data</h2>
+
+<p>The basic situation: you can observe a signal \(x\), say a photo of a license plate, and want to predict a quantity \(y\), say the characters on the plate. When \(x\) is high-dimensional and captured in messy, uncontrolled conditions, writing down an explicit recipe from \(x\) to \(y\) is hopeless.</p>
+
+<p>Instead, you:</p>
+<ol>
+  <li>collect a <strong>training set</strong> \(\mathscr{D}\) of pairs \((x_n, y_n)\);</li>
+  <li>write a <strong>parametric model</strong> \(f\): a piece of code with trainable <strong>parameters</strong> \(w\) that change its behavior;</li>
+  <li>define a <strong>loss</strong> \(\mathscr{L}(w)\) that is small when \(f(\cdot\,; w)\) does well on \(\mathscr{D}\);</li>
+  <li><strong>train</strong>: find \(w^*\) that minimizes \(\mathscr{L}\).</li>
+</ol>
+<p>"Doing well" really means something stronger than matching \(\mathscr{D}\). For a new \(x\), the prediction \(\hat y = f(x; w^*)\) should be close to the \(y\) that <em>would have been</em> paired with it had it been in the training set. That gap between the stated objective (fit \(\mathscr{D}\)) and the actual goal (work on new data) is the subject of §1.3.</p>
+
+<div class="box">
+  <span class="label">Intuition</span>
+  <p>Think of \(f\) as a whole <em>family</em> of programs, one for every possible setting of \(w\). Choosing an architecture decides which programs are in the family. Training searches that family for the member that best explains the data. Most of this book is about the first part: how to design families that contain good programs and are easy to search.</p>
+</div>
+
+<p>Most of the book is about how \(f\) is defined. In practice it is a complex combination of predefined building blocks.</p>
+
+<p>The trainable parameters are usually called <strong>weights</strong>, after the synaptic weights of biological neurons. Models also depend on <strong>hyperparameters</strong>, set from domain knowledge, best practices or resource limits. Hyperparameters can be optimized too, but with different techniques from the ones used for \(w\), typically by trying several values and comparing results.</p>
+
+<div class="box modern">
+  <span class="label">In today's systems</span>
+  <p>For a GPT-style language model, the <strong>weights</strong> are the billions of numbers inside its matrices. Llama 3 70B, for example, has about 70 × 10<sup>9</sup>. The <strong>hyperparameters</strong> include the number of layers, the width of each layer, the number of attention heads, the context length, the learning rate schedule and the batch size. A hyperparameter search at that scale is very expensive. Labs tune on small models and extrapolate using scaling laws (§3.7).</p>
+</div>
+
+<h2 id="basis">1.2 Basis function regression</h2>
+
+<p>The smallest complete example. Take \(x_n\) and \(y_n\) to be real numbers, and use the <strong>mean squared error</strong> as the loss:</p>
+$$\mathscr{L}(w) = \frac{1}{N}\sum_{n=1}^{N}\big(y_n - f(x_n; w)\big)^2 .$$
+<p>Let the model be a weighted sum of fixed <strong>basis functions</strong> \(f_1, \dots, f_K\), with \(w = (w_1, \dots, w_K)\):</p>
+$$f(x; w) = \sum_{k=1}^{K} w_k\, f_k(x).$$
+<p>The model is linear in the \(w_k\), and the loss is quadratic in the model's output, so the loss is a quadratic function of \(w\). Minimizing it reduces to solving a linear system.</p>
+
+<div class="box added">
+  <span class="label">Beyond the book · the linear system, explicitly</span>
+  <p>Stack the basis functions evaluated at the data into a matrix \(\Phi \in \mathbb{R}^{N\times K}\), with \(\Phi_{nk} = f_k(x_n)\). Then \(\mathscr{L}(w) = \tfrac1N\lVert y - \Phi w\rVert^2\). Setting the gradient to zero gives the <em>normal equations</em>:</p>
+  $$\Phi^\top \Phi\, w^* = \Phi^\top y .$$
+  <p>When there are more basis functions than data points (\(K &gt; N\)), \(\Phi^\top\Phi\) is singular, and infinitely many \(w\) fit the data exactly. Adding a small penalty \(\lambda \lVert w\rVert^2\) gives \((\Phi^\top\Phi + \lambda I)\,w^* = \Phi^\top y\), which always has exactly one solution. That penalty is called <em>ridge regression</em>, or <em>weight decay</em> in deep learning. It's the "weight penalty" slider in the demo below.</p>
+</div>
+
+<p>In the demo, each basis function is a Gaussian bump \(f_k(x) = \exp\!\big(-(x-c_k)^2 / 2\sigma^2\big)\), with centers \(c_k\) evenly spaced along the axis. This is Figure 1.1 of the original, but you can change it.</p>
+
+<div class="demo" data-demo="basis-regression">
+  <canvas class="plot" aria-label="Basis function regression plot: training points, fitted curve and basis functions"></canvas>
+  <div class="readout">
+    <span>Train error <b data-out="train">–</b></span>
+    <span>Test error <b data-out="test" style="color:#d1495b">–</b></span>
+    <span><b data-out="params">–</b></span>
+  </div>
+  <div class="controls">
+    <label><span>Basis functions K = <b data-out="K"></b></span><input type="range" data-k="K" min="1" max="40" step="1" value="7"></label>
+    <label><span>Bump width σ = <b data-out="sigma"></b></span><input type="range" data-k="sigma" min="0.01" max="0.3" step="0.005" value="0.08"></label>
+    <label><span>Training points N = <b data-out="N"></b></span><input type="range" data-k="N" min="3" max="80" step="1" value="12"></label>
+    <label><span>Noise = <b data-out="noise"></b></span><input type="range" data-k="noise" min="0" max="0.5" step="0.01" value="0.15"></label>
+    <label><span>Weight penalty λ = <b data-out="lambda"></b></span><input type="range" data-k="lambda" min="0" max="6" step="1" value="0"></label>
+  </div>
+  <div class="buttons">
+    <button data-preset='{"K":3}'>Underfit</button>
+    <button data-preset='{"K":7}'>About right</button>
+    <button data-preset='{"K":14}'>Overfit</button>
+    <button data-preset='{"K":14,"N":70}'>Overfit + more data</button>
+    <button data-preset='{"K":14,"lambda":3}'>Overfit + penalty</button>
+    <button data-action="resample">New random sample</button>
+  </div>
+  <div class="readout">
+    <label style="flex-direction:row;gap:.35rem"><input type="checkbox" data-k="showBasis" checked> weighted basis functions</label>
+    <label style="flex-direction:row;gap:.35rem"><input type="checkbox" data-k="showTruth" checked> true curve</label>
+    <label style="flex-direction:row;gap:.35rem"><input type="checkbox" data-k="showTest"> test points</label>
+  </div>
+  <canvas class="capacity" style="margin-top:1rem" aria-label="Training and test error as a function of the number of basis functions"></canvas>
+  <p class="hint">Top: black dots are training data, the dashed line is the true function they're sampled from, the red line is the fitted model, and the thin blue curves are the individual \(w_k f_k\), which sum to the red line. Click to add a point, drag to move one, shift-click to delete. Bottom: training and test error for every K at the current settings. The blue dot is the K you've chosen.</p>
+</div>
+
+<div class="box added">
+  <span class="label">Beyond the book · why this toy matters for deep learning</span>
+  <p>A deep network is basis function regression in which the <strong>basis is learned too</strong>. The last layer of almost any network is a linear combination, exactly like \(\sum_k w_k f_k(x)\). Everything before it computes the "basis functions", now called <em>features</em> \(f_k(x; w')\), with their own trainable parameters. So the network decides both how to combine the features and what the features are. That's much more powerful, but you lose the closed-form solution: the loss is no longer quadratic, so training needs gradient descent (Chapter 3).</p>
+</div>
+
+<h2 id="fitting">1.3 Under and overfitting</h2>
+
+<p>What matters is the balance between the model's <strong>capacity</strong>, meaning how flexible it is and how many different datasets it can fit, and the <strong>amount and quality of the data</strong>.</p>
+<ul>
+  <li><strong>Underfitting.</strong> Too little capacity: the model can't follow the data, so even the <em>training</em> error stays high. Try K = 3 above.</li>
+  <li><strong>Overfitting.</strong> Too much capacity for the data available: the model memorizes quirks of the particular training points, including the noise. Training error is excellent, and performance on new inputs is poor. Try K = 14 above. The red curve passes through every black dot and swings wildly between them.</li>
+</ul>
+
+<p>The bottom chart of the demo shows the classic picture. As capacity grows, training error keeps falling, while test error first falls and then rises sharply once the model has roughly as many parameters as data points (the dashed line at K = N). Two standard fixes are both in the presets: <strong>more data</strong> pushes that point to the right, and a <strong>weight penalty</strong> tames the swings without removing capacity.</p>
+
+<h3>Inductive bias</h3>
+<p>Much of applied machine learning is designing models that are not too flexible but can still fit the data. The way to do it is to build the right <strong>inductive bias</strong> into the model: give it a structure that matches the structure of the data.</p>
+
+<div class="box added">
+  <span class="label">Beyond the book · inductive bias runs through the whole book</span>
+  <p>The original mentions inductive bias in a single sentence. It is arguably the key idea for understanding why architectures look the way they do. Every architecture in Part II is a bet about what the data is like:</p>
+  <div class="table-wrap">
+  <table>
+    <tr><th>Architecture</th><th>Assumption built in</th><th>Pays off when</th></tr>
+    <tr><td>Gaussian bumps (this chapter)</td><td>The function is smooth at scale σ</td><td>Nearby inputs have similar outputs</td></tr>
+    <tr><td>Convolutional nets (§4.2, §5.2)</td><td><em>Locality</em>: nearby pixels interact. <em>Translation equivariance</em>: a pattern means the same thing wherever it appears</td><td>Images, audio</td></tr>
+    <tr><td>Pooling (§4.4)</td><td>The exact position of a detail matters less than whether it's there</td><td>Recognition</td></tr>
+    <tr><td>Attention (§4.8)</td><td>Any element may need to look at any other, and which ones matter depends on the content</td><td>Language, where the word that resolves "it" may be far away</td></tr>
+    <tr><td>Transformers / ViT (§5.3)</td><td>Very few assumptions</td><td>You have huge amounts of data and compute to learn the structure instead</td></tr>
+  </table>
+  </div>
+  <p>The broad trend of the past decade has been from strong biases built in by hand towards weak biases plus scale. The Vision Transformer, which treats an image as a set of patches with almost no notion of locality, loses to convolutional nets on small datasets and beats them on very large ones.</p>
+</div>
+
+<p>This classical view still holds for reasonably sized deep models. It breaks down for very large ones, which have enormous numbers of parameters and extreme capacity but still predict well. The book comes back to this in §3.6 and §3.7.</p>
+
+<div class="box warn">
+  <span class="label">Beyond the book · the puzzle to keep in mind</span>
+  <p>By the logic of the demo, a network with billions of weights trained on fewer examples than it has weights should overfit badly. It can even memorize random labels perfectly (Zhang et al., 2017). Yet such models work well on new data. Two observations partly resolve this, and the book develops them later:</p>
+  <ul>
+    <li><strong>Double descent.</strong> Past the point where the model can exactly fit the training data, test error can <em>fall again</em> as capacity keeps growing. Among the many solutions that fit the data exactly, training tends to find simple, smooth ones. In the toy above, the exact-fit solutions past K = N need huge, wildly oscillating weights, so test error stays high and you only see the classical U.</li>
+    <li><strong>Implicit bias of training.</strong> Gradient descent from a small random initialization doesn't land on an arbitrary solution. That preference acts like a hidden weight penalty.</li>
+  </ul>
+  <p>For now, remember that "capacity versus data" explains small models well and large ones only partly.</p>
+</div>
+
+<h2 id="categories">1.4 Categories of models</h2>
+<p>Uses of machine learning models fall into three broad categories:</p>
+<ul>
+  <li><strong>Regression</strong>: predict a continuous vector \(y \in \mathbb{R}^K\), such as an object's position, from a signal \(X\). This is the multi-dimensional version of §1.2. Training data: pairs of a signal and its true value.</li>
+  <li><strong>Classification</strong>: predict a value from a finite set \(\{1, \dots, C\}\), such as an image's label. Training data: pairs of a signal and its correct label. The standard approach is to predict <strong>one score per class</strong> and train so that the correct class gets the highest score. Chapter 3 shows how those scores become probabilities (softmax) and what loss trains them (cross-entropy).</li>
+  <li><strong>Density modeling</strong>: model the probability distribution \(\mu_X\) of the data itself, for example the distribution of natural images. Training data: just samples \(x_n\), with nothing to predict. The trained model should let you <em>evaluate</em> the probability of an input, <em>sample</em> new data, or both.</li>
+</ul>
+<p>Regression and classification are <strong>supervised learning</strong>, because someone, often a human expert, has to provide the target values. Density modeling is usually called <strong>unsupervised learning</strong>, because raw data is enough.</p>
+<p>The categories overlap. Classification can be cast as regressing class scores. Density modeling of discrete sequences can be done as <strong>repeated classification</strong>. They also don't cover everything: you may want to predict structured outputs or several labels at once, or model a density conditioned on a signal.</p>
+
+<div class="box added">
+  <span class="label">Beyond the book · self-supervised learning</span>
+  <p>Most large modern models are trained with a third approach the book doesn't name: <strong>self-supervised learning</strong>. You take raw, unlabeled data and create the targets from the data itself by hiding part of it and asking the model to predict that part. Formally it's supervised, with input-target pairs and a classification or regression loss. Practically it's unsupervised, since no human labels anything, and it scales to the whole internet.</p>
+  <ul>
+    <li>Predict the <strong>next token</strong> from the previous ones (GPT). This is the "repeated classification" in the paragraph above.</li>
+    <li>Predict <strong>masked words</strong> (BERT) or masked image patches (MAE).</li>
+    <li>Predict the <strong>noise</strong> that was added to an image (diffusion models).</li>
+    <li>Predict <strong>which caption belongs to which image</strong> (CLIP).</li>
+  </ul>
+</div>
+
+<div class="box modern">
+  <span class="label">In today's systems · where familiar models fit</span>
+  <div class="table-wrap">
+  <table>
+    <tr><th>System</th><th>Category</th><th>How</th><th>Book</th></tr>
+    <tr><td>ChatGPT, Claude, Llama</td><td>Density model of text</td><td>Probability of a sequence = product of next-token probabilities. Each step is a classification over the vocabulary (~100k classes)</td><td>§3.2, §5.3, §7.1</td></tr>
+    <tr><td>Image classifier (ResNet, ViT)</td><td>Classification</td><td>One score per class</td><td>§6.2</td></tr>
+    <tr><td>Object detector</td><td>Regression + classification</td><td>Box coordinates plus a class for each box</td><td>§6.3</td></tr>
+    <tr><td>Stable Diffusion, DALL·E</td><td>Conditional density model of images</td><td>Sample an image given a text prompt</td><td>§7.2</td></tr>
+    <tr><td>Whisper</td><td>Conditional density model of text</td><td>Transcript tokens given audio</td><td>§6.5</td></tr>
+    <tr><td>CLIP</td><td>None of the three cleanly</td><td>Learns a shared embedding space for images and text</td><td>§6.6</td></tr>
+    <tr><td>Game-playing agents (DQN)</td><td>None of them</td><td>Reinforcement learning: learns from rewards, not targets</td><td>§6.7</td></tr>
+  </table>
+  </div>
+  <p>The fact that "a chatbot is a density model trained as repeated classification" is one of the most useful ideas to carry through the rest of the book.</p>
+</div>
+
+<h2 id="takeaways">Key takeaways</h2>
+<ul>
+  <li>A model is a family of functions \(f(\cdot\,; w)\). Training picks the member that minimizes a loss on the training set. The real goal is to work on data not in that set.</li>
+  <li>Basis function regression is the transparent version: fixed features, linear weights, closed-form solution. Deep learning learns the features too, and pays for it with iterative optimization.</li>
+  <li>Capacity versus data decides underfitting and overfitting. Inductive bias, structure that matches the data, is how you get capacity where it helps.</li>
+  <li>Very large models break the classical story in ways the book returns to in Chapter 3.</li>
+  <li>Regression, classification and density modeling cover most tasks. Self-supervised learning is how most modern models get trained at scale.</li>
+</ul>
+
+<h2 id="check">Check yourself</h2>
+<div class="quiz">
+  <details>
+    <summary>1. In the demo, set K = 14 and N = 12. Training error is nearly zero. Why is that bad news rather than good news?</summary>
+    <p>With 14 free weights and only 12 points, the model can pass exactly through every point, noise included. Near-zero training error then says nothing about the underlying curve. The fit is driven by the particular noise in this sample, as you can see by clicking "New random sample" and watching the curve change completely. Test error is the honest measure, and it's large.</p>
+  </details>
+  <details>
+    <summary>2. Is the learning rate a weight or a hyperparameter? What about the bump width σ in the demo?</summary>
+    <p>Both are hyperparameters. Neither is adjusted by minimizing the training loss. The learning rate controls <em>how</em> the weights are optimized, and σ fixes the shape of the basis. Note that if you did choose σ by minimizing training error, you'd pick a tiny σ and overfit. That's why hyperparameters are tuned on separate validation data (§3.6).</p>
+  </details>
+  <details>
+    <summary>3. A language model is trained to predict the next word on raw web text. Is that supervised or unsupervised learning?</summary>
+    <p>Both, depending on your viewpoint, which is why "self-supervised" exists. Every training step is a supervised classification with a target (the actual next token). But the targets come for free from the raw data, so no human labeling is needed. As a whole, the model is a density model of text.</p>
+  </details>
+  <details>
+    <summary>4. Why might a convolutional network beat a transformer on 10,000 images and lose on 300 million?</summary>
+    <p>The convolutional network has a strong inductive bias (locality, translation equivariance) that matches images well. With little data, that built-in knowledge is worth a lot. The transformer has to learn that structure from examples, which needs a lot of data. Once there's enough data, the transformer's flexibility lets it find patterns the convolutional net's assumptions rule out.</p>
+  </details>
+</div>
+
+<nav class="chapter-nav">
+  <a class="prev" href="../index.html"><small>← Contents</small>Foreword &amp; contents</a>
+  <a class="next" href="02-efficient-computation.html"><small>Next →</small>2 · Efficient Computation</a>
+</nav>
+</main>
+
+<footer>
+  Adapted from <a href="https://fleuret.org/public/lbdl.pdf"><em>The Little Book of Deep Learning</em></a> by François Fleuret (v1.3), licensed under
+  <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>. This adaptation rewords, reorganizes and adds material, and is shared under the same license. Additions are marked and are not the original author's.
+</footer>
+</body>
+</html>

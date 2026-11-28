@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2 · Efficient Computation — The Little Book of Deep Learning (adapted)</title>
+<script>try{var t=localStorage.getItem("lbdl-theme");if(t)document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+<link rel="stylesheet" href="../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/style.css">
+<script defer src="../assets/vendor/katex/katex.min.js"></script>
+<script defer src="../assets/vendor/katex/contrib/auto-render.min.js"></script>
+<script defer src="../assets/book.js"></script>
+<script defer src="../assets/demos/batching.js"></script>
+</head>
+<body>
+
+<header class="topbar">
+  <a class="title" href="../index.html">Little Book of Deep Learning</a>
+  <span>Ch. 2</span>
+  <span class="spacer"></span>
+  <button class="theme-toggle" type="button">Theme</button>
+  <div class="progress"></div>
+</header>
+
+<main>
+<p class="kicker">Part I · Foundations · Chapter 2</p>
+<h1>Efficient Computation</h1>
+<p class="lede">Why deep learning runs on GPUs, why moving data costs more than arithmetic, and why so much in modern AI, from batch sizes to quantized chatbots, follows from that.</p>
+
+<div class="legend-note">
+  <span class="chip added">Beyond the book</span> added or expanded material ·
+  <span class="chip modern">In today's systems</span> links to current models ·
+  <span class="chip intuition">Intuition</span> mental models
+</div>
+
+<p>In implementation terms, deep learning means running heavy computations on large amounts of data. <strong>Graphics Processing Units</strong> (GPUs) were essential to the field's success because they made those computations possible on affordable hardware.</p>
+<p>Because everything runs on this hardware, its constraints shape what research can do. A new method has to be mathematically sound <em>and</em> run efficiently on a GPU. A beautiful idea that doesn't map onto the hardware usually loses to a cruder one that does.</p>
+
+<h2 id="gpus">2.1 GPUs, TPUs, and batches</h2>
+
+<p>GPUs were designed for real-time image rendering. That requires massively parallel hardware, which happens to suit deep models too. As AI use grew, GPUs gained dedicated <strong>tensor cores</strong> (units specialized for small matrix multiplications), and dedicated chips such as Google's <strong>Tensor Processing Units</strong> (TPUs) appeared.</p>
+
+<p>A GPU has several thousand parallel compute units and its own fast memory. The important point:</p>
+<div class="box">
+  <span class="label">Intuition</span>
+  <p><strong>The bottleneck is usually reading and writing memory, not arithmetic.</strong> A GPU is like a kitchen with thousands of cooks and one narrow pantry door. Adding cooks doesn't help if they spend their time waiting for ingredients. Fast code is organized so that each ingredient, once brought in, is used for as many dishes as possible.</p>
+</div>
+
+<p>Memory comes in layers. The slowest link is between the <strong>CPU's memory and the GPU's memory</strong>, so copying data between the two should be avoided. Inside the GPU there are several levels of <strong>cache</strong>, each smaller and faster than the one above, and computations should be arranged to avoid moving data between them too.</p>
+
+<div class="box added">
+  <span class="label">Beyond the book · the memory hierarchy in numbers</span>
+  <p>Rough figures for a 2024-era datacenter GPU (H100-class):</p>
+  <div class="table-wrap">
+  <table>
+    <tr><th>Level</th><th>Size</th><th>Bandwidth (approx.)</th></tr>
+    <tr><td>Registers / on-chip shared memory</td><td>~tens of MB in total, spread across ~130 compute blocks</td><td>Tens of TB/s</td></tr>
+    <tr><td>L2 cache</td><td>~50 MB</td><td>~10 TB/s</td></tr>
+    <tr><td>GPU main memory (HBM)</td><td>80 GB</td><td>~3.35 TB/s</td></tr>
+    <tr><td>CPU RAM, over PCIe 5</td><td>hundreds of GB</td><td>~0.064 TB/s</td></tr>
+  </table>
+  </div>
+  <p>Each step down is about an order of magnitude slower. A famous example of designing around this is <strong>FlashAttention</strong> (2022). It computes exactly the same result as standard attention (§4.8) but processes it in tiles that stay in on-chip memory instead of writing large intermediate matrices to HBM. Same arithmetic, less memory traffic, several times faster. It's now used in almost every LLM.</p>
+</div>
+
+<h3>Batches</h3>
+<p>The main tool for this is to process data in <strong>batches</strong>: groups of samples small enough to fit in GPU memory and processed in parallel. When an operation combines a sample with the model's parameters, both must be moved close to the compute units. With a batch, the parameters are moved <strong>once</strong> and reused for every sample, instead of being reloaded per sample. In practice, a GPU processes a batch that fits in memory almost as fast as a single sample.</p>
+
+<div class="box added">
+  <span class="label">Beyond the book · arithmetic intensity</span>
+  <p>This can be made precise. Take a linear layer with a \(d\times d\) weight matrix applied to a batch of \(B\) vectors. With \(p\) bytes per number:</p>
+  $$\text{FLOPs} = 2Bd^2, \qquad \text{bytes moved} \approx \underbrace{p\,d^2}_{\text{weights}} + \underbrace{2pBd}_{\text{inputs + outputs}} .$$
+  <p>Their ratio, the <strong>arithmetic intensity</strong>, is about \(2B/p\) when \(B \ll d\): the work done per byte fetched grows linearly with batch size. A GPU only reaches its peak arithmetic speed when intensity exceeds its ratio of compute to bandwidth. For an H100 in 16-bit that's about \(989\ \text{TFLOP/s} \div 3.35\ \text{TB/s} \approx 300\) FLOPs per byte. Below that, the compute units are waiting on memory. The simplified model below shows this. It ignores caches and kernel overheads but gets the shape right.</p>
+</div>
+
+<div class="demo" data-demo="batching">
+  <canvas aria-label="Throughput versus batch size for one linear layer"></canvas>
+  <div class="readout">
+    <span>Batch <b data-out="B"></b></span>
+    <span>Layer <b data-out="d"></b></span>
+    <span>Weights <b data-out="weights"></b></span>
+  </div>
+  <div class="readout">
+    <span>Time per batch <b data-out="time"></b></span>
+    <span>Intensity <b data-out="intensity"></b></span>
+    <span><b data-out="bound"></b></span>
+    <span>Compute used <b data-out="util"></b></span>
+    <span>Throughput <b data-out="tput"></b></span>
+  </div>
+  <div class="controls">
+    <label><span>Batch size (log₂)</span><input type="range" data-k="logB" min="0" max="12" step="1" value="0"></label>
+    <label><span>Layer width d (log₂)</span><input type="range" data-k="logd" min="10" max="14" step="1" value="12"></label>
+    <label><span>Hardware</span>
+      <select data-k="gpu">
+        <option value="datacenter">Datacenter GPU (H100-class)</option>
+        <option value="consumer">Consumer GPU (RTX 4090-class)</option>
+        <option value="laptop">Laptop (M-series-class)</option>
+      </select></label>
+    <label><span>Number format</span>
+      <select data-k="prec">
+        <option value="fp32">FP32 (4 bytes)</option>
+        <option value="bf16" selected>BF16 (2 bytes)</option>
+        <option value="int8">INT8 (1 byte)</option>
+        <option value="int4">INT4 (½ byte)</option>
+      </select></label>
+  </div>
+  <p class="hint">Start at batch 1 and drag right. In the shaded memory-bound region, doubling the batch nearly doubles throughput for free, because the time is spent loading weights either way. Past the knee you've run out of arithmetic, and throughput levels off. Then try switching BF16 to INT4 at batch 1. Hardware figures are approximate peak specs. FP32 is modeled at ⅛ of tensor-core speed.</p>
+</div>
+
+<div class="box modern">
+  <span class="label">In today's systems · why chatbots are memory-bound</span>
+  <p>When an LLM generates text, it produces <strong>one token at a time</strong>, and every token requires reading <em>all</em> the model's weights. For a single user that's batch 1, deep in the memory-bound region. A 7-billion-parameter model in BF16 is 14 GB. At 3.35 TB/s, just reading it takes about 4 ms, which caps a single user at roughly 240 tokens per second however many FLOPs the GPU has. Three consequences:</p>
+  <ul>
+    <li><strong>Providers batch many users together.</strong> Your request shares each weight load with dozens of others. That's the main reason serving is cheap per user.</li>
+    <li><strong>Quantization speeds things up</strong> (§8.2). Storing weights in 4 bits instead of 16 means a quarter of the bytes to read, so up to ~4× faster generation, even if the arithmetic itself isn't faster.</li>
+    <li><strong>Reading a prompt is fast and writing the answer is slow.</strong> All prompt tokens can be processed in parallel, so they act as a big batch. Generated tokens come one at a time. This is a big part of why API pricing usually charges more for output tokens than input tokens.</li>
+  </ul>
+</div>
+
+<h3>Hardware scale and number formats</h3>
+<p>When the book was first written, a typical GPU had a theoretical peak of \(10^{13}\)–\(10^{14}\) floating-point operations (FLOPs) per second and 8–80 GB of memory. The standard FP32 format stores a number in 32 bits, but in practice 16 bits, or even fewer for some operands, doesn't hurt performance.</p>
+
+<div class="box added">
+  <span class="label">Beyond the book · updated numbers and what the formats are</span>
+  <p>Current flagship datacenter accelerators (NVIDIA H100/H200/B200, Google TPU v5/v6, AMD MI300) offer around \(10^{15}\) low-precision FLOP/s each and 80–190+ GB of memory, and frontier models are trained on tens of thousands of them at once (§3.8).</p>
+  <div class="table-wrap">
+  <table>
+    <tr><th>Format</th><th>Bits (sign · exponent · mantissa)</th><th>Used for</th></tr>
+    <tr><td>FP32</td><td>1 · 8 · 23</td><td>Master copy of weights, accumulations, sensitive operations</td></tr>
+    <tr><td>FP16</td><td>1 · 5 · 10</td><td>Older mixed precision. Max ≈ 65,504, so values can overflow</td></tr>
+    <tr><td>BF16</td><td>1 · 8 · 7</td><td>Today's default for training. Same <em>range</em> as FP32 with less precision</td></tr>
+    <tr><td>FP8</td><td>1 · 4 · 3 or 1 · 5 · 2</td><td>Training and inference on the newest hardware</td></tr>
+    <tr><td>INT8 / INT4</td><td>integers + a scale factor</td><td>Quantized inference (§8.2)</td></tr>
+  </table>
+  </div>
+  <p>BF16 dropped mantissa bits but kept FP32's exponent bits. Neural networks tolerate rounding noise well, but values that overflow to infinity break training outright, so range matters more than precision. Memory per parameter adds up fast: a 7B model needs 28 GB in FP32, 14 GB in BF16 and about 3.5 GB in INT4. That's the difference between needing a datacenter GPU and fitting on a laptop.</p>
+</div>
+
+<p>Section 3.7 returns to why deep architectures are so large.</p>
+
+<h2 id="tensors">2.2 Tensors</h2>
+
+<p>GPUs and deep learning frameworks such as <strong>PyTorch</strong> and <strong>JAX</strong> store everything as <strong>tensors</strong>: arrays of numbers arranged along several discrete axes, elements of \(\mathbb{R}^{N_1\times\cdots\times N_D}\). A tensor generalizes vectors (\(D=1\)) and matrices (\(D=2\)).</p>
+<p>Tensors hold the input signals, the trainable parameters, and the intermediate values the model computes. Those intermediate values are called <strong>activations</strong>, after neuron activations.</p>
+
+<p>Common layouts:</p>
+<ul>
+  <li>A <strong>time series</strong>: \(T \times D\), or \(D\times T\) for historical reasons, where \(T\) is the length and \(D\) is the number of features per time step, called <strong>channels</strong>.</li>
+  <li>A <strong>2D signal</strong> such as an image: \(D\times H\times W\). For RGB, \(D=3\). Inside large models the channel count can reach thousands.</li>
+  <li>A <strong>collection</strong> of objects adds an axis in front. Fifty RGB images at 32×24 form a \(50\times 3\times 24\times 32\) tensor. That leading axis is the batch.</li>
+</ul>
+
+<div class="box modern">
+  <span class="label">In today's systems · the shapes inside an LLM</span>
+  <p>Following a batch through a transformer such as Llama 3 8B (the components appear in Chapters 4–5):</p>
+  <div class="table-wrap">
+  <table>
+    <tr><th>Quantity</th><th>Shape</th><th>Example</th></tr>
+    <tr><td>Input token IDs</td><td>\(B\times T\)</td><td>8 × 4,096 integers</td></tr>
+    <tr><td>Token embeddings / activations</td><td>\(B\times T\times D\)</td><td>8 × 4,096 × 4,096</td></tr>
+    <tr><td>Attention scores, per layer</td><td>\(B\times H\times T\times T\)</td><td>8 × 32 × 4,096 × 4,096</td></tr>
+    <tr><td>Output scores over the vocabulary</td><td>\(B\times T\times V\)</td><td>8 × 4,096 × 128,256</td></tr>
+  </table>
+  </div>
+  <p>The attention scores are the one to notice. They grow with \(T^2\), so doubling the context length quadruples that tensor. That's why long context windows are expensive, and why tricks like FlashAttention avoid ever storing it in full.</p>
+</div>
+
+<p>Deep learning libraries provide a large number of tensor operations: standard linear algebra, reshaping and slicing, and deep-learning-specific operations, some covered in Chapter 4. A tensor's <strong>shape</strong> is stored separately from how its numbers are laid out in memory. So many reshapes, transposes and slices are done <strong>without copying any numbers</strong>, which makes them extremely fast.</p>
+
+<div class="box added">
+  <span class="label">Beyond the book · shape versus storage, concretely</span>
+  <p>A tensor is a flat block of memory plus a <em>stride</em> for each axis, the number of elements to skip to move one step along that axis. A transpose just swaps the strides:</p>
+<pre><code>x = torch.arange(6).reshape(2, 3)   # memory: 0 1 2 3 4 5
+x.stride()            # (3, 1): next row = skip 3, next column = skip 1
+y = x.t()             # shape (3, 2), no data copied
+y.stride()            # (1, 3): same memory, read in a different order
+y.is_contiguous()     # False: rows of y aren't adjacent in memory
+z = y.contiguous()    # now an actual copy, laid out row by row</code></pre>
+  <p>This is the same concern as §2.1. Operations are cheap when they avoid moving memory. A non-contiguous tensor can also be slower to process later, because the GPU reads it in a scattered pattern.</p>
+</div>
+
+<p>Almost any computation can be broken into elementary tensor operations. That avoids slow element-by-element loops in Python and wasteful memory handling.</p>
+
+<p>Tensors are more than a convenience. Everyone involved in a working deep model, from the people who design the drivers, libraries and models to those who design the computers and chips, knows the data will arrive as tensors. That shared assumption, with its emphasis on <strong>locality</strong> and on splitting work into <strong>blocks</strong>, lets each layer of the stack be optimized for it. The tensor is the contract between the mathematics and the hardware.</p>
+
+<h2 id="takeaways">Key takeaways</h2>
+<ul>
+  <li>GPUs have far more arithmetic than memory bandwidth, so fast deep learning code is about reusing data that has already been loaded.</li>
+  <li>Batching reuses each weight load across many samples. Throughput rises almost for free until the GPU becomes compute-bound.</li>
+  <li>LLM text generation is memory-bound. That's why providers batch users, why quantization speeds up generation, and why output tokens cost more.</li>
+  <li>Reduced-precision formats (BF16, FP8, INT4) save memory and bandwidth with little loss in accuracy. Range matters more than precision.</li>
+  <li>Tensors separate shape from storage, so many reshaping operations are free. They're also the common format the whole hardware and software stack is optimized for.</li>
+</ul>
+
+<h2 id="check">Check yourself</h2>
+<div class="quiz">
+  <details>
+    <summary>1. You double the batch size and the time per training step barely changes. What does that tell you?</summary>
+    <p>You were memory-bound. Most of the step time went to moving weights and data, and the extra samples reused the same weight loads. You've roughly doubled throughput for free. Once doubling the batch roughly doubles the step time, you're compute-bound.</p>
+  </details>
+  <details>
+    <summary>2. A model runs out of GPU memory in FP32. Give two independent ways switching to BF16 helps.</summary>
+    <p>(1) Every stored weight and activation takes half the bytes, so the model and batch fit in half the memory. (2) Each operation moves half the bytes, so memory-bound operations run up to twice as fast, and tensor cores run BF16 arithmetic far faster than FP32. BF16 also keeps FP32's exponent range, so unlike FP16 it rarely overflows.</p>
+  </details>
+  <details>
+    <summary>3. Why can an LLM read a 2,000-token prompt in less time than it takes to write a 200-token answer?</summary>
+    <p>Prompt tokens are all known in advance and are processed together, which acts as a large batch with high arithmetic intensity. Generated tokens depend on the ones before, so they're produced one at a time, each needing a full pass over the weights at batch size 1. That's memory-bound, so each token takes about as long as reading the whole model from memory.</p>
+  </details>
+  <details>
+    <summary>4. Transposing a 10,000 × 10,000 tensor in PyTorch returns instantly. Why, and when do you pay for it?</summary>
+    <p><code>.t()</code> only swaps the shape and strides. No numbers move. You pay later, either when something needs the tensor contiguous and calls <code>.contiguous()</code> (a real copy of 10<sup>8</sup> numbers), or when an operation reads it in a scattered memory pattern and runs slower.</p>
+  </details>
+</div>
+
+<nav class="chapter-nav">
+  <a class="prev" href="01-machine-learning.html"><small>← Previous</small>1 · Machine Learning</a>
+  <span class="placeholder"></span>
+</nav>
+</main>
+
+<footer>
+  Adapted from <a href="https://fleuret.org/public/lbdl.pdf"><em>The Little Book of Deep Learning</em></a> by François Fleuret (v1.3), licensed under
+  <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>. This adaptation rewords, reorganizes and adds material, and is shared under the same license. Additions are marked and are not the original author's.
+</footer>
+</body>
+</html>
