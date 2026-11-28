@@ -1,0 +1,529 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3 · Training — The Little Book of Deep Learning (adapted)</title>
+<script>try{var t=localStorage.getItem("lbdl-theme");if(t)document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+<link rel="stylesheet" href="../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/style.css">
+<script defer src="../assets/vendor/katex/katex.min.js"></script>
+<script defer src="../assets/vendor/katex/contrib/auto-render.min.js"></script>
+<script defer src="../assets/book.js"></script>
+<script defer src="../assets/demos/common.js"></script>
+<script defer src="../assets/demos/softmax.js"></script>
+<script defer src="../assets/demos/bpe.js"></script>
+<script defer src="../assets/demos/optimizers.js"></script>
+<script defer src="../assets/demos/deepwarp-core.js"></script>
+<script defer src="../assets/demos/deepwarp.js"></script>
+<script defer src="../assets/demos/double-descent.js"></script>
+</head>
+<body>
+
+<header class="topbar">
+  <a class="title" href="../index.html">Little Book of Deep Learning</a>
+  <span>Ch. 3</span>
+  <span class="spacer"></span>
+  <button class="theme-toggle" type="button">Theme</button>
+  <div class="progress"></div>
+</header>
+
+<main>
+<p class="kicker">Part I · Foundations · Chapter 3</p>
+<h1>Training</h1>
+<p class="lede">How a loss is chosen, how next-token prediction turns text into a training signal, how gradients are computed through millions of operations, and why bigger models trained on more data keep getting better.</p>
+
+<div class="legend-note">
+  <span class="chip added">Beyond the book</span> added or expanded material ·
+  <span class="chip modern">In today's systems</span> links to current models ·
+  <span class="chip intuition">Intuition</span> mental models
+  <br>This is the longest chapter in Part I. Sections: <a href="#losses">3.1 Losses</a> · <a href="#autoregressive">3.2 Autoregressive models</a> · <a href="#gd">3.3 Gradient descent</a> · <a href="#backprop">3.4 Backpropagation</a> · <a href="#depth">3.5 Depth</a> · <a href="#protocols">3.6 Protocols</a> · <a href="#scale">3.7 Scale</a> · <a href="#parallel">3.8 Parallel training</a>
+</div>
+
+<p>As §1.1 set out, training means minimizing a loss \(\mathscr{L}(w)\) that measures how well the predictor \(f(\cdot\,;w)\) does on the training set \(\mathscr{D}\). Models are very complex, and their final quality depends directly on how well this minimization succeeds, so it is a central challenge with both computational and mathematical difficulties.</p>
+
+<!-- ===================================================== 3.1 -->
+<h2 id="losses">3.1 Losses</h2>
+
+<p>The mean squared error from §1.2 is the standard loss for predicting a continuous value.</p>
+<p>For <strong>density modeling</strong>, the standard loss is the <strong>likelihood</strong> of the data. If \(f(x;w)\) is read as a normalized log-probability (or log-density), the loss is minus the sum of its values over the training samples. Minimizing it maximizes the probability the model assigns to the data it was shown.</p>
+
+<h3>Cross-entropy</h3>
+<p>For <strong>classification</strong>, the model outputs a vector with one component \(f(x;w)_y\) per class \(y\). Each component is read as the logarithm of an unnormalized probability, called a <strong>logit</strong>. Exponentiating and normalizing gives the estimated probability of each class:</p>
+$$\hat P(Y=y \mid X=x) = \frac{\exp f(x;w)_y}{\sum_z \exp f(x;w)_z}.$$
+<p>This is the <strong>softmax</strong>, more accurately called <em>softargmax</em>: a smooth version of "pick the largest". Training should maximize the probability of the true classes, which means minimizing the <strong>cross-entropy</strong>:</p>
+$$\mathscr{L}_{\text{ce}}(w) = -\frac{1}{N}\sum_{n=1}^{N} \log \hat P(Y=y_n\mid X=x_n) = \frac1N\sum_{n=1}^{N} \underbrace{-\log\frac{\exp f(x_n;w)_{y_n}}{\sum_z \exp f(x_n;w)_z}}_{\mathscr{L}_{\text{ce}}(f(x_n;w),\,y_n)}.$$
+
+<div class="box added">
+  <span class="label">Beyond the book · what the gradient of cross-entropy says</span>
+  <p>Differentiating the per-sample loss with respect to the logits gives a very simple result:</p>
+  $$\frac{\partial \mathscr{L}_{\text{ce}}}{\partial f_z} = \hat P(Y=z\mid X=x) - \mathbb{1}[z = y].$$
+  <p>Predicted probability minus target. Every wrong class is pushed down in proportion to how much probability it took, and the correct class is pushed up by however much it was missing. When the model is confidently right, all gradients are near zero and that sample stops contributing. When it is confidently wrong, the push is strong. The loss itself, \(-\log p_{\text{true}}\), is the "surprise": 0 for certainty, 0.69 for a coin flip, unbounded for a confident mistake.</p>
+</div>
+
+<div class="demo" data-demo="softmax">
+  <canvas aria-label="Softmax probabilities and cross-entropy gradients for five classes"></canvas>
+  <div class="readout">
+    <span>Cross-entropy <b data-out="ce"></b></span>
+    <span>P(true class) <b data-out="ptrue"></b></span>
+    <span>Perplexity of this distribution <b data-out="ppl"></b></span>
+  </div>
+  <div class="controls logit-sliders"></div>
+  <div class="controls">
+    <label><span>Temperature T = <b data-out="temp"></b></span><input type="range" data-k="temp" min="0.1" max="4" step="0.05" value="1"></label>
+    <label><span>True class</span><select data-k="truth"></select></label>
+  </div>
+  <p class="hint">Top: probabilities (green = true class). Bottom: the gradient of the loss with respect to each logit. Gradient descent <em>subtracts</em> it, so red bars (positive) push a logit down and the green bar (negative) pushes it up. Try making a wrong class win by a lot and watch the loss and gradients jump. <strong>Temperature</strong> divides all logits before the softmax: low T sharpens towards "argmax", high T flattens. It's the same knob as an LLM's temperature setting (§7.1).</p>
+</div>
+
+<h3>Contrastive loss</h3>
+<p>Sometimes the quantity to predict is continuous but the supervision is a <strong>ranking</strong>. The typical case is <strong>metric learning</strong>: learn a distance between samples such that a sample \(x_a\) is closer to any \(x_b\) of the same semantic class than to any \(x_c\) of another class. For example, \(x_a\) and \(x_b\) are two photos of one person and \(x_c\) is a photo of someone else.</p>
+<p>The standard approach is a <strong>contrastive loss</strong>, for instance the sum over triplets \((x_a,x_b,x_c)\) with \(y_a=y_b\neq y_c\) of</p>
+$$\max\big(0,\; 1 - f(x_a,x_c;w) + f(x_a,x_b;w)\big).$$
+<p>This is strictly positive unless \(f(x_a,x_c;w) \ge 1 + f(x_a,x_b;w)\): the different-class distance must exceed the same-class distance by a margin of 1.</p>
+
+<div class="box modern">
+  <span class="label">In today's systems · contrastive learning at internet scale</span>
+  <p>CLIP (§6.6) uses a batch version called <strong>InfoNCE</strong>. Take a batch of \(B\) image–caption pairs, embed all images and all captions, and compute the \(B\times B\) matrix of similarities. Each row is then treated as a <em>classification problem with B classes</em>: "which of these B captions belongs to this image?", trained with cross-entropy, and likewise for each column. The other \(B-1\) pairs in the batch serve as negatives for free. Larger batches give more negatives and better embeddings. CLIP used \(B = 32{,}768\). The same idea powers the embedding models behind most semantic search and RAG systems.</p>
+</div>
+
+<h3>Engineering the loss</h3>
+<p>The loss minimized during training is usually not the quantity you ultimately care about, but a <strong>proxy</strong> that's easier to optimize. Cross-entropy is the standard classification loss even though the real measure is the error rate, because the error rate has <strong>no useful gradient</strong>: nudging a weight slightly almost never changes any prediction, so the gradient is zero almost everywhere. As §3.3 shows, gradients are essential.</p>
+<p>You can also add terms that depend on the parameters themselves to favor certain configurations. <strong>Weight decay</strong> adds a term proportional to the sum of the squared parameters. It can be read as a Gaussian Bayesian prior on the weights, which favors small values and reduces the influence of the data. It makes performance on the training set worse but narrows the gap between training performance and performance on new data. This is the "weight penalty" from the Chapter 1 demo.</p>
+
+<div class="box added">
+  <span class="label">Beyond the book · proxies all the way up</span>
+  <p>LLMs follow this proxy pattern at every stage. Pre-training minimizes next-token cross-entropy, a proxy for "understand language". Post-training (§7.1) uses <strong>reinforcement learning from human feedback</strong>: a second network is trained to predict which of two answers people prefer, and the LLM is then optimized to score well on that learned proxy. Optimize a proxy too hard and you find its gaps. A reward model may come to favor long or flattering answers, and the policy learns to produce them. This is called <em>reward hacking</em>, and it's one form of Goodhart's law: "when a measure becomes a target, it ceases to be a good measure."</p>
+</div>
+
+<!-- ===================================================== 3.2 -->
+<h2 id="autoregressive">3.2 Autoregressive models</h2>
+
+<p>A key class of methods, particularly for discrete sequences in language processing and computer vision, is <strong>autoregressive models</strong>.</p>
+
+<h3>The chain rule for probabilities</h3>
+<p>They rely on the chain rule of probability theory:</p>
+$$\begin{aligned}P(X_1=x_1,\dots,X_T=x_T) = {} & P(X_1=x_1)\\ & \times P(X_2=x_2\mid X_1=x_1)\\ & \;\;\vdots \\ & \times P(X_T=x_T\mid X_1=x_1,\dots,X_{T-1}=x_{T-1}).\end{aligned}$$
+<p>This holds for any random sequence, but it's especially effective when the sequence consists of <strong>tokens</strong> from a finite vocabulary \(\{1,\dots,K\}\). Using an extra token \(\varnothing\) for "unknown", the event \(\{X_1=x_1,\dots,X_t=x_t\}\) can be represented as the vector \((x_1,\dots,x_t,\varnothing,\dots,\varnothing)\). A model</p>
+$$f:\{\varnothing,1,\dots,K\}^T\to\mathbb{R}^K$$
+<p>that takes such an input and outputs \(K\) logits \(l_t\) for \(\hat P(X_t\mid X_1=x_1,\dots,X_{t-1}=x_{t-1})\) can sample one token given the previous ones. By the chain rule, sampling the \(T\) tokens one at a time, each conditioned on those already sampled, produces a sequence that follows the joint distribution. This is an <strong>autoregressive generative model</strong>.</p>
+<p>It's trained by minimizing the cross-entropy summed over training sequences and time steps, which maximizes the likelihood of the true \(x_t\):</p>
+$$\sum_{n=1}^{N}\sum_{t=1}^{T}\mathscr{L}_{\text{ce}}\Big(f\big(x_{n,1},\dots,x_{n,t-1};w\big),\;x_{n,t}\Big).$$
+<p>The usual quantity to monitor is not the cross-entropy itself but the <strong>perplexity</strong>, its exponential. Perplexity is the size of the uniform distribution with the same entropy, which is easier to interpret.</p>
+
+<div class="box">
+  <span class="label">Intuition · perplexity</span>
+  <p>A perplexity of 10 means the model is, on average, as uncertain as if it were choosing uniformly among 10 equally likely next tokens. A model guessing uniformly over a 50,000-token vocabulary has perplexity 50,000. Strong LLMs reach single-digit perplexities on ordinary text: most of the time they've narrowed the next token down to a handful of options.</p>
+</div>
+
+<h3>Causal models</h3>
+
+<figure>
+<svg viewBox="0 0 560 190" width="100%" role="img" aria-label="Causal autoregressive model: each output depends only on earlier inputs">
+  <style>
+    .cm-node{font:13px var(--sans);fill:var(--fg);}
+    .cm-box{fill:var(--bg-soft);stroke:var(--rule);}
+    .cm-blue{stroke:var(--accent);stroke-width:1.3;fill:none;opacity:.55}
+    .cm-red{stroke:#d1495b;stroke-width:1.8;fill:none}
+  </style>
+  <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#d1495b"/></marker></defs>
+  <rect class="cm-box" x="60" y="70" width="380" height="50" rx="8"/>
+  <text class="cm-node" x="452" y="100" text-anchor="start">f (causal)</text>
+  <g class="cm-node" text-anchor="middle">
+    <text x="100" y="170">x₁</text><text x="200" y="170">x₂</text><text x="300" y="170">x₃</text><text x="400" y="170">x₄</text>
+    <text x="100" y="30">l₂</text><text x="200" y="30">l₃</text><text x="300" y="30">l₄</text><text x="400" y="30">l₅</text>
+  </g>
+  <!-- blue: input t influences outputs s > t -->
+  <path class="cm-blue" d="M100 155 L100 120 M100 70 L100 40"/>
+  <path class="cm-blue" d="M100 120 L200 70 M100 120 L300 70 M100 120 L400 70"/>
+  <path class="cm-blue" d="M200 155 L200 120 L300 70 M200 120 L400 70 M200 70 L200 40"/>
+  <path class="cm-blue" d="M300 155 L300 120 L400 70 M300 70 L300 40"/>
+  <path class="cm-blue" d="M400 155 L400 120 M400 70 L400 40"/>
+  <!-- red: sampling loop -->
+  <path class="cm-red" marker-end="url(#arr)" d="M112 24 C 150 5, 175 165, 192 158"/>
+  <path class="cm-red" marker-end="url(#arr)" d="M212 24 C 250 5, 275 165, 292 158"/>
+  <path class="cm-red" marker-end="url(#arr)" d="M312 24 C 350 5, 375 165, 392 158"/>
+</svg>
+<figcaption>After Fig. 3.1. In a <strong>causal</strong> model, input \(x_t\) can only influence logits \(l_s\) for later positions \(s&gt;t\) (blue). In training, all positions are computed in one pass. In sampling, each \(l_t\) produces a sampled token that becomes the next input (red), one step at a time.</figcaption>
+</figure>
+
+<p>As described so far, training needs a different input for every \(t\), and most of the computation for \(t\) is repeated for every \(t' &gt; t\). With \(T\) in the hundreds or thousands, that's very wasteful.</p>
+<p>The standard fix is a model that predicts all the logit vectors \(l_1,\dots,l_T\) at once,</p>
+$$f:\{1,\dots,K\}^T\to\mathbb{R}^{T\times K},$$
+<p>but whose structure guarantees that \(l_t\) depends only on \(x_1,\dots,x_{t-1}\). Such a model is called <strong>causal</strong> because, for time series, it doesn't let the future influence the past. The output at each position is exactly what you'd get if the input stopped just before that position. So in training you feed a whole sequence and maximize the probability of every one of its tokens in a single pass, which again amounts to summing per-token cross-entropies.</p>
+<p>For simplicity \(f\) was defined on sequences of fixed length \(T\), but practical models such as the transformers of §5.3 handle sequences of any length.</p>
+
+<div class="box added">
+  <span class="label">Beyond the book · what this buys, and what it costs</span>
+  <ul>
+    <li><strong>Training is parallel.</strong> A single 4,096-token sequence gives 4,096 classification examples in one forward pass. This is a big reason transformers replaced recurrent networks, which had to process tokens one after another even during training.</li>
+    <li><strong>Teacher forcing.</strong> During training, the model always conditions on the <em>true</em> previous tokens, never on its own guesses. At generation time it conditions on its own outputs, so an early mistake can compound. That mismatch between training and use is sometimes called <em>exposure bias</em>.</li>
+    <li><strong>Generation is sequential.</strong> Producing token \(t\) needs token \(t-1\), so sampling can't be parallelized across positions. That's the batch-1, memory-bound regime from §2.1. In transformers, causality is enforced by an <strong>attention mask</strong> (§4.8).</li>
+  </ul>
+</div>
+
+<h3>Tokenizer</h3>
+<p>An important technical detail for natural language is that text can be turned into tokens at many granularities, from single characters to whole words. The conversion to and from tokens is done by a separate algorithm called a <strong>tokenizer</strong>.</p>
+<p>A standard method is <strong>Byte Pair Encoding</strong> (BPE): start from individual characters and repeatedly merge the most frequent adjacent pair into a new token. It aims for tokens that are word fragments of various lengths but similar frequency, giving tokens to long frequent fragments as well as to rare single symbols.</p>
+
+<div class="demo" data-demo="bpe">
+  <label><span>Training text (edit it, then press Reset)</span>
+  <textarea>the lower layers learn low level features and the higher layers learn higher level features. the newest models learn faster than older models, and the larger models learn the lowest loss. learning rates are lowered as the learner learns, and the learned features are reused when newer models are fine tuned on newer tasks.</textarea></label>
+  <div class="buttons">
+    <button data-action="step">Merge once</button>
+    <button data-action="step10">Merge ×10</button>
+    <button data-action="reset">Reset</button>
+  </div>
+  <div class="readout">
+    <span>Merges <b data-out="merges"></b></span>
+    <span>Vocabulary <b data-out="vocab"></b></span>
+    <span>Tokens in text <b data-out="tokens"></b></span>
+    <span>Characters per token <b data-out="ratio"></b></span>
+  </div>
+  <div class="bpe-view" aria-label="Tokenized training text"></div>
+  <ul class="bpe-merges" aria-label="Most recent merges"></ul>
+  <label style="margin-top:.9rem"><span>Tokenize new text with the learned merges</span><input type="text" data-k="probe" value="the newer learners lowered unfamiliar losses"></label>
+  <div class="bpe-probe"></div>
+  <p class="hint">␣ marks the start of a word. Each merge adds one token to the vocabulary and shortens the text. Frequent pieces such as "␣the", "learn" and "er" become single tokens quickly. Unfamiliar words in the bottom box fall back to small pieces. Real tokenizers do this on bytes over terabytes of text, for 30,000–200,000 merges.</p>
+</div>
+
+<div class="box modern">
+  <span class="label">In today's systems · tokenization quirks</span>
+  <ul>
+    <li>In English, one token is roughly <strong>¾ of a word</strong> (about 4 characters). Vocabulary sizes have grown from 50,257 (GPT-2) and 32,000 (Llama 2) to 128,256 (Llama 3) and about 200,000 (GPT-4o). Bigger vocabularies mean fewer tokens per text, so shorter sequences and cheaper generation, at the cost of a bigger output softmax.</li>
+    <li>Languages under-represented in the tokenizer's training data split into more tokens, so the same content costs more and fits less in the context window.</li>
+    <li>The model never sees letters, only token IDs. That's why "how many r's are in <em>strawberry</em>" was famously hard: "strawberry" may be just two or three tokens. Digit grouping in numbers causes similar trouble with arithmetic.</li>
+  </ul>
+</div>
+
+<!-- ===================================================== 3.3 -->
+<h2 id="gd">3.3 Gradient descent</h2>
+<p>Except in special cases like the linear regression of §1.2, the optimal parameters \(w^*\) have no closed-form expression. In general, the tool for minimizing a function is <strong>gradient descent</strong>. Start from random parameters \(w_0\), then repeatedly compute the gradient of the loss and subtract a fraction of it:</p>
+$$w_{n+1} = w_n - \eta\,\nabla\mathscr{L}\big|_w(w_n).$$
+<p>Each step moves the current estimate a little in the direction that, locally, decreases \(\mathscr{L}\) fastest. The gradient points in the direction of steepest <em>increase</em>, perpendicular to the contour lines of the loss.</p>
+
+<h3>Learning rate</h3>
+<p>The hyperparameter \(\eta\) is the <strong>learning rate</strong>. It's a positive number that sets how fast the minimization proceeds, and it has to be chosen carefully. Too small, and optimization is slow at best and may get stuck early in a local minimum. Too large, and it can bounce around a good minimum without settling into it. As §3.6 explains, it can also change over the course of training.</p>
+
+<div class="demo" data-demo="optimizers">
+  <canvas aria-label="Loss landscape with optimizer trajectories"></canvas>
+  <div class="opt-status"></div>
+  <div class="controls">
+    <label><span>Landscape</span>
+      <select data-k="land">
+        <option value="valley">Narrow tilted valley</option>
+        <option value="banana">Curved banana valley</option>
+        <option value="twomin">Two minima (right one worse)</option>
+      </select></label>
+    <label><span>Learning rate η = <b data-out="lr"></b></span><input type="range" data-k="lr" min="-2.5" max="0" step="0.05" value="-1.5"></label>
+    <label><span>Gradient noise (≈ small mini-batches) = <b data-out="noise"></b></span><input type="range" data-k="noise" min="0" max="3" step="0.05" value="0"></label>
+  </div>
+  <div class="row">
+    <label><input type="checkbox" data-k="gd" checked> Gradient descent</label>
+    <label><input type="checkbox" data-k="mom" checked> Momentum</label>
+    <label><input type="checkbox" data-k="adam" checked> Adam</label>
+  </div>
+  <div class="buttons">
+    <button data-action="run">▶ Run</button>
+    <button data-action="reset">Reset</button>
+    <span style="align-self:center;color:var(--fg-muted)">Steps: <b data-out="steps">0</b> / 400 · click the map to start from anywhere</span>
+  </div>
+  <p class="hint">Darker means lower loss. Things to try. <strong>Narrow valley:</strong> plain gradient descent crawls along the valley floor, because the gradient points mostly across the valley, not along it. Push η up and it starts zig-zagging, then diverges. <strong>Two minima:</strong> gradient descent and Adam settle in the nearer, worse minimum, while momentum carries through to the better one. Add gradient noise and watch the paths become jittery but still head downhill.</p>
+</div>
+
+<h3>Stochastic gradient descent</h3>
+<p>Every loss used in practice is an average of per-sample (or per-small-group) losses,</p>
+$$\mathscr{L}(w) = \frac1N\sum_{n=1}^{N}\ell_n(w), \qquad \nabla\mathscr{L}\big|_w(w) = \frac1N\sum_{n=1}^N \nabla\ell_n\big|_w(w),$$
+<p>with \(\ell_n(w) = L(f(x_n;w),y_n)\) for some \(L\). Exact gradient descent would compute that whole sum before every update, which is usually very expensive. But if the samples are well shuffled, <strong>any partial sum is an unbiased, if noisy, estimate</strong> of the full one. Updating from partial sums gives more gradient steps for the same compute, each from a noisier estimate. Because data is highly redundant, this turns out to be a far better strategy.</p>
+<p>From §2.1, a batch that fits in memory costs about as much to process as one sample. So the standard approach is to split \(\mathscr{D}\) into <strong>mini-batches</strong> and update the parameters after each one. This is <strong>mini-batch stochastic gradient descent</strong>, or just SGD. It's an extremely gradual process: the number of mini-batches and gradient steps is typically in the millions.</p>
+<p>As with many algorithms, intuition fails in high dimensions. You might expect the procedure to get stuck in local minima easily. In reality, thanks to the number of parameters, the design of the models and the randomness of the data, it works far better than you'd expect.</p>
+
+<div class="box">
+  <span class="label">Intuition · why local minima matter less in high dimensions</span>
+  <p>To be a local minimum, a point must curve upward in <em>every</em> direction. With a billion directions, a point where the gradient vanishes is far more likely to be a <strong>saddle</strong>, curving down in at least one direction, and gradient noise kicks you off saddles. The low points you do reach tend to be connected by low valleys and have similar loss. This is a heuristic, not a theorem, but it fits a lot of experimental evidence.</p>
+</div>
+
+<p>Many variations on this basic recipe exist. The most popular is <strong>Adam</strong>, which keeps running estimates of the mean and variance of each gradient component and normalizes by them. That avoids scaling problems and different parts of the model learning at different speeds.</p>
+
+<div class="box added">
+  <span class="label">Beyond the book · momentum, Adam and AdamW in two lines each</span>
+  <p><strong>Momentum</strong> keeps a running sum of past gradients, \(v \leftarrow \beta v + g\), and steps along \(v\). Consistent directions build up speed and oscillating ones cancel. That's why it travels down the narrow valley in the demo.</p>
+  <p><strong>Adam</strong> keeps \(m\), a running mean of \(g\), and \(s\), a running mean of \(g^2\), and steps by \(\eta\, m/\sqrt{s}\), component by component. Dividing by the typical gradient size means every parameter moves about \(\eta\) per step whether its gradients are large or small, so a single learning rate works for embeddings, attention weights and output layers alike.</p>
+  <p><strong>AdamW</strong> applies weight decay directly to the weights instead of adding it to the gradient, where Adam's normalization would distort it. AdamW, with a learning rate around \(10^{-4}\) to \(10^{-3}\) and gradient clipping, is the default optimizer for training nearly every transformer. The cost is memory: \(m\) and \(s\) are two more values per parameter (§3.8).</p>
+</div>
+
+<!-- ===================================================== 3.4 -->
+<h2 id="backprop">3.4 Backpropagation</h2>
+<p>Gradient descent needs a way to compute \(\nabla\ell|_w(w)\) where \(\ell = L(f(x;w);y)\). Since \(f\) and \(L\) are both compositions of standard tensor operations, the chain rule of differential calculus gives an expression for it, as for any mathematical formula.</p>
+
+<h3>Forward and backward passes</h3>
+<p>Take a composition of mappings</p>
+$$f = f^{(D)}\circ f^{(D-1)}\circ\cdots\circ f^{(1)}.$$
+<p>The output \(f(x;w)\) is computed by starting from \(x^{(0)} = x\) and applying</p>
+$$x^{(d)} = f^{(d)}\big(x^{(d-1)};w_d\big)$$
+<p>in turn, ending with \(x^{(D)}\). The intermediate values \(x^{(d)}\) are the <strong>activations</strong>, \(D\) is the <strong>depth</strong>, the \(f^{(d)}\) are the <strong>layers</strong> (§4.1), and computing them in order is the <strong>forward pass</strong>.</p>
+<p>Going the other way, the gradient of the loss with respect to \(x^{(d-1)}\) is the gradient with respect to \(x^{(d)}\) multiplied by the Jacobian of \(f^{(d)}\) with respect to its input:</p>
+$$\nabla\ell\big|_{x^{(d-1)}} = J_{f^{(d)}|x}^{\top}\;\nabla\ell\big|_{x^{(d)}}, \qquad \nabla\ell\big|_{w_d} = J_{f^{(d)}|w}^{\top}\;\nabla\ell\big|_{x^{(d)}}.$$
+<p>So all the gradients with respect to activations can be computed recursively <em>backwards</em>, starting from \(\nabla\ell|_{x^{(D)}} = \nabla L|_x\). Along the way, each layer's parameter gradient is obtained with the second formula, using the Jacobian with respect to the parameters. This backward computation is the <strong>backward pass</strong>. Combined with gradient descent, the whole procedure is called <strong>backpropagation</strong>.</p>
+
+<div class="box">
+  <span class="label">Intuition · blame flowing backwards</span>
+  <p>The forward pass computes an answer. The backward pass asks each layer, from the last to the first, how much a small change in its output would have changed the loss, then turns that into the same question for its input and the same question for its weights. Each layer only needs to know its own local derivative. The chain rule connects them. Computing backward is what makes this efficient: one backward pass gives the gradient for <em>all</em> parameters, at about the cost of two forward passes, whether there are ten parameters or a trillion.</p>
+</div>
+
+<p>In practice, programmers never see the details of the forward and backward passes. Deep learning frameworks build the sequence of gradient operations automatically. A particularly convenient approach is <strong>autograd</strong>: it records tensor operations as they run and builds the corresponding gradient computation on the fly. Any imperative program that manipulates tensors can then compute the gradient of any quantity with respect to any other.</p>
+
+<div class="box added">
+  <span class="label">Beyond the book · autograd in four lines</span>
+<pre><code>w = torch.randn(3, requires_grad=True)  # track w
+x = torch.tensor([1.0, 2.0, 3.0])
+loss = torch.tanh(w @ x) ** 2   # forward (recorded)
+loss.backward()                 # backward (chain rule)
+print(w.grad)                   # ∂loss/∂w</code></pre>
+  <p>The training loop of every model in this book, from a 2D toy to a trillion-parameter LLM, comes down to: forward, <code>loss.backward()</code>, optimizer step, repeat.</p>
+</div>
+
+<h3>Resource usage</h3>
+<p><strong>Computation.</strong> Most of the work is in linear operations. Each needs one matrix product in the forward pass and two in the backward pass (one per Jacobian product), so the backward pass costs roughly <strong>twice</strong> the forward pass.</p>
+<p><strong>Memory.</strong> At inference, memory use is about that of the most demanding single layer. Training is different: the backward pass needs the activations from the forward pass to compute the Jacobians, so memory use grows <strong>in proportion to depth</strong>. There are techniques to trade memory for computation. <strong>Reversible layers</strong> let inputs be reconstructed from outputs. <strong>Checkpointing</strong> stores activations for only some layers and recomputes the rest with partial forward passes during the backward pass.</p>
+
+<div class="box modern">
+  <span class="label">In today's systems · the 6ND rule</span>
+  <p>Forward costs about 2 FLOPs per parameter per token (a multiply and an add), and backward about twice that. So training a model with \(N\) parameters on \(D\) tokens costs about</p>
+  $$C \approx 6\,N\,D \text{ FLOPs}.$$
+  <p>GPT-3 (175B parameters, 300B tokens) comes to \(6 \times 1.75\cdot10^{11}\times 3\cdot 10^{11} \approx 3.1\times10^{23}\) FLOPs, which matches the reported figure. Llama 3 405B (15.6T tokens) comes to about \(3.8\times 10^{25}\). This one formula is how labs budget training runs.</p>
+</div>
+
+<h3>Vanishing gradient</h3>
+<p>A key historical problem with training large networks: as the gradient flows backward through each operator, it can be multiplied by some factor, so over many layers it can <strong>shrink or grow exponentially</strong>. A standard guard against explosion is <strong>gradient norm clipping</strong>: if the gradient's norm exceeds a threshold, rescale it down to that threshold.</p>
+<p>When the gradient shrinks exponentially, it's called the <strong>vanishing gradient</strong>. It can make training impossible or, in milder form, make different parts of the model learn at very different speeds, which hurts how well they adapt to each other.</p>
+<p>As Chapter 4 shows, several techniques were developed to prevent this. They reflect a change of perspective that was crucial to deep learning's success: <strong>instead of improving generic optimization methods, the effort shifted to engineering the models themselves to be easy to optimize</strong>.</p>
+
+<div class="box added">
+  <span class="label">Beyond the book · the arithmetic of vanishing</span>
+  <p>The sigmoid \(\sigma(z) = 1/(1+e^{-z})\), standard in early networks, has a derivative of at most 0.25. Through 20 sigmoid layers the gradient is scaled by at most \(0.25^{20}\approx 10^{-12}\). The first layers essentially receive no signal. The fixes in Chapter 4 each attack one factor: ReLU (derivative exactly 1 where active), careful initialization (keep each layer's Jacobian near unit scale), normalization layers, and above all <strong>residual connections</strong> \(x + f(x)\), whose Jacobian is \(I + J_f\). The identity gives gradients a direct path back through hundreds of layers.</p>
+</div>
+
+<!-- ===================================================== 3.5 -->
+<h2 id="depth">3.5 The value of depth</h2>
+<p>As "deep learning" suggests, useful models are generally long chains of mappings. Training them with gradient descent produces sophisticated <strong>co-adaptation</strong> between the mappings, even though each step is gradual and local.</p>
+<p>The demo below reproduces the book's illustration. The model maps \(\mathbb{R}^2\to\mathbb{R}^2\) through eight layers, each multiplying its input by a \(2\times2\) matrix and applying tanh to each component, followed by a final linear classifier. It's a simplified version of the multi-layer perceptron of §5.1. Train it with cross-entropy on a toy two-class problem, and the matrices co-adapt to <strong>bend the space</strong> until the two classes can be separated by a straight line before the last step.</p>
+
+<div class="demo" data-demo="deepwarp">
+  <canvas aria-label="Nine panels showing how each layer deforms the plane and the training points"></canvas>
+  <div class="readout">
+    <span>Steps <b data-out="steps">0</b></span>
+    <span>Loss <b data-out="loss">–</b></span>
+    <span>Accuracy <b data-out="acc">–</b></span>
+  </div>
+  <div class="buttons">
+    <button data-action="train">▶ Train</button>
+    <button data-action="reset">Reset weights</button>
+    <button data-action="newinit">New random initialization</button>
+  </div>
+  <p class="hint">Each panel shows the input plane (grey grid, blue and orange points) after \(d\) layers. Before training, the layers just squash and shear. During training, watch the later panels: the two moons get pulled apart until, in the last panel, the dashed line separates them. Try "New random initialization" a few times. Some initializations get stuck around 94% for a long time, a small-scale local minimum.</p>
+</div>
+
+<p>The example gives a glimpse of what a deep model can do, but it's partly misleading because everything is 2D, both the signal and the internal representations. Real models use <strong>high-dimensional</strong> representations, which among other things make optimization easier by providing many degrees of freedom.</p>
+<p>Twenty years of experiments show that state-of-the-art performance in every application domain requires models with tens of layers, such as residual networks (§5.2) and transformers (§5.3). Theory agrees: for a fixed budget of computation or parameters, <strong>more depth produces more complex functions</strong> (Telgarsky, 2016).</p>
+
+<div class="box">
+  <span class="label">Intuition · why composition is powerful</span>
+  <p>Fold a sheet of paper in half, then in half again, and so on. Each fold is simple, but \(k\) folds create \(2^k\) layers. A ReLU network behaves similarly: each layer can "fold" the space, so the number of linear pieces in the function can grow <em>exponentially with depth</em> but only polynomially with width. Depth lets the model reuse earlier computation in later stages, building edges into textures into parts into objects.</p>
+</div>
+
+<!-- ===================================================== 3.6 -->
+<h2 id="protocols">3.6 Training protocols</h2>
+<p>Training a deep network needs a <strong>protocol</strong> that makes the best use of compute and data and ensures the model will work on new data.</p>
+<p>As §1.3 showed, performance on training samples can be misleading. The minimal setup therefore uses two sets: a <strong>training set</strong> to optimize the parameters, and a <strong>test set</strong> to evaluate the trained model. Hyperparameters usually need tuning too, especially those for the architecture, the learning rate and the regularization terms. That requires a third set, the <strong>validation set</strong>, separate from both, for choosing the best configuration.</p>
+
+<div class="box">
+  <span class="label">Intuition · why three sets</span>
+  <p>Every time you use a dataset to make a decision, it stops being an unbiased judge of that decision. The training set chooses the weights, so training error is optimistic. The validation set chooses the hyperparameters, so after enough tuning, validation error is optimistic too. The test set should be used once, at the end. Public benchmarks that the whole field tunes against slowly turn into validation sets. That's one reason benchmark scores of new LLMs need careful reading.</p>
+</div>
+
+<p>Training is divided into <strong>epochs</strong>, each a full pass over the training examples. The typical pattern: training loss keeps falling as long as optimization runs, while validation loss may reach a minimum after some number of epochs and then rise again. That's the <strong>overfitting</strong> regime from §1.3, and the classical remedy is to stop at that minimum (early stopping).</p>
+
+<p>Paradoxically, large models, which by their capacity should overfit badly, usually keep improving as training goes on. One explanation: once performance on the training set is nearly perfect, the <strong>inductive bias of the model</strong> becomes the main factor deciding which of the many perfect fits training ends up in (Belkin et al., 2018).</p>
+
+<div class="box added">
+  <span class="label">Beyond the book · double descent, the demo promised in Chapter 1</span>
+  <p>Here's a setup where the paradox shows up clearly. Each input has 200 random features, and the target depends a little on <em>all</em> of them, plus noise: lots of weak signals, as in real data. A model of size \(p\) uses only the first \(p\) features and is fitted on \(N\) training examples. When \(p &lt; N\) it's ordinary least squares. When \(p \ge N\) many weight vectors fit the data exactly, and we pick the one with the <strong>smallest norm</strong>. That's the kind of solution gradient descent from a small initialization tends to find.</p>
+</div>
+
+<div class="demo" data-demo="double-descent">
+  <canvas aria-label="Test and training error versus number of parameters, showing double descent"></canvas>
+  <div class="readout">
+    <span>Best test error with p &lt; N <b data-out="bestl"></b></span>
+    <span>Best test error with p ≥ N <b data-out="bestr" style="color:#d1495b"></b></span>
+  </div>
+  <div class="controls">
+    <label><span>Training examples N = <b data-out="N"></b></span><input type="range" data-k="N" min="20" max="80" step="2" value="40"></label>
+    <label><span>Label noise = <b data-out="noise"></b></span><input type="range" data-k="noise" min="0" max="1" step="0.05" value="0.1"></label>
+    <label><span>Ridge penalty λ = <b data-out="lambda"></b></span><input type="range" data-k="lambda" min="0" max="5" step="1" value="0"></label>
+  </div>
+  <p class="hint">Averaged over 6 random datasets. Reading left to right: with the signal spread thinly over all 200 features, small models gain little, and test error climbs as p approaches N. It explodes at <strong>p = N</strong> where the model has to contort itself to fit every point exactly, then <strong>falls again</strong>. With the defaults, the biggest model is better than any small one. Raise the ridge penalty and the spike disappears: a well-regularized model doesn't suffer at the threshold. Increase N and the spike moves right.</p>
+</div>
+
+<div class="box added">
+  <span class="label">Beyond the book · why the second descent happens</span>
+  <p>Exactly at \(p = N\) there's precisely one weight vector that fits the noisy data, and it's usually enormous: the model is forced to fit noise, with nothing to spare. Past that point there are infinitely many exact fits, and the minimum-norm one <em>spreads</em> the noise thinly across many parameters, where it does little harm. More parameters mean more room to spread it. Deep networks seem to behave similarly. Nakkiran et al. (2019) found double descent as a function of model size and even of training time. The classical U still describes small models well. It's just not the whole picture.</p>
+</div>
+
+<p>An important design choice is the <strong>learning rate schedule</strong>: the value of the learning rate at each iteration. The general rule is to start large, so optimization doesn't get trapped early in a poor local minimum, and to decrease it later, so the parameters stop bouncing around and settle into a good minimum in a narrow valley of the loss landscape.</p>
+
+<div class="box modern">
+  <span class="label">In today's systems · schedules and epochs for LLMs</span>
+  <ul>
+    <li>The common LLM schedule is a short <strong>linear warm-up</strong> (a few thousand steps from near zero, while Adam's statistics settle), then a long <strong>cosine decay</strong> to about 10% of the peak. Some recent runs instead use "warmup–stable–decay", holding the rate flat and decaying only at the end. That makes it easy to continue training later.</li>
+    <li>LLMs are typically trained for about <strong>one epoch</strong>: nearly every token is seen once. With that much data, overfitting in the classical sense hardly applies, and the validation loss just keeps falling. Repeating data a few times works almost as well as fresh data. Beyond roughly four repeats the returns drop quickly.</li>
+  </ul>
+</div>
+
+<p>Training very large models can take months on thousands of powerful GPUs and cost millions of dollars. At that scale, training involves many manual interventions, guided in particular by how the loss evolves.</p>
+
+<h3>Fine-tuning</h3>
+<p>It's often useful to adapt an already trained model to a new task, called a <strong>downstream task</strong>. This makes sense when data for the original task is plentiful but data for the downstream task is limited, and the tasks are similar enough that structure learned for the first gives a good inductive bias for the second. It can also simply save training cost by reusing patterns already in an existing model.</p>
+<p>Adaptation is done by <strong>fine-tuning</strong>: standard training on the downstream task, starting from the pre-trained model instead of a random initialization. This is the main strategy in most computer vision applications, which generally start from a model pre-trained for classification on ImageNet (§6.3, §6.4). It's also how purely generative pre-trained LLMs are turned into assistants that can hold a dialogue (§7.1). Chapter 8 covers techniques for limited resources during inference and fine-tuning.</p>
+
+<div class="box modern">
+  <span class="label">In today's systems · the three stages of an assistant</span>
+  <div class="table-wrap">
+  <table>
+    <tr><th>Stage</th><th>Data</th><th>Loss</th><th>Share of compute</th></tr>
+    <tr><td>Pre-training</td><td>Trillions of tokens of web text, code, books</td><td>Next-token cross-entropy</td><td>Overwhelming majority</td></tr>
+    <tr><td>Supervised fine-tuning (SFT)</td><td>Up to about a million curated instruction→response examples</td><td>Same cross-entropy, on responses only</td><td>Small</td></tr>
+    <tr><td>Preference / RL tuning</td><td>Human or AI comparisons, verifiable tasks (maths, code)</td><td>RLHF, DPO, or RL against checkers</td><td>Small but growing fast, especially for "reasoning" models</td></tr>
+  </table>
+  </div>
+  <p>Pre-training builds the knowledge and abilities. Fine-tuning mostly shapes <em>how</em> they're expressed. That's why a small amount of fine-tuning data can change behavior so much.</p>
+</div>
+
+<!-- ===================================================== 3.7 -->
+<h2 id="scale">3.7 The benefits of scale</h2>
+<p>A large body of experiments shows that performance, measured for example by loss on test data, improves with the amount of data according to remarkably regular <strong>scaling laws</strong>, provided model size grows accordingly (Kaplan et al., 2020).</p>
+
+<div class="box added">
+  <span class="label">Beyond the book · what a scaling law looks like</span>
+  <p>Kaplan et al. found that test loss falls as a <strong>power law</strong> in each resource when the others aren't the bottleneck:</p>
+  $$\mathscr{L}(C) \approx \Big(\frac{C_0}{C}\Big)^{0.05},\qquad \mathscr{L}(D)\approx\Big(\frac{D_0}{D}\Big)^{0.095},\qquad \mathscr{L}(N)\approx\Big(\frac{N_0}{N}\Big)^{0.076},$$
+  <p>for compute \(C\), dataset size \(D\) in tokens, and parameters \(N\). On a log-log plot these are straight lines spanning seven or more orders of magnitude. The exponents are small: halving the loss takes enormously more compute. But the lines are <strong>predictable</strong>, so a lab can train small models, fit the line, and forecast how a 100× larger run will do before spending the money. That predictability, more than any single result, is what justified multi-billion-dollar training runs.</p>
+  <p><strong>Chinchilla</strong> (Hoffmann et al., 2022) refined how to split a fixed compute budget: grow parameters and tokens together, roughly <strong>20 tokens per parameter</strong>. Their 70B model trained on 1.4T tokens beat the 280B Gopher, which had used the same compute. Since then, labs deliberately train <em>past</em> that ratio, because a smaller model is cheaper to serve for its whole lifetime. Llama 3 8B saw over 15T tokens, nearly 2,000 per parameter.</p>
+</div>
+
+<p>Using these scaling laws in the multi-billion-sample regime is possible partly because deep models can be scaled up indefinitely by adding layers or widening feature dimensions. It's also thanks to the <strong>distributed</strong> nature of their computation, and to SGD, which needs only a small part of the data at a time and so works with datasets orders of magnitude larger than device memory. The result has been exponential growth in model size.</p>
+<p>When the book was written, typical vision models had 10–100 million trainable parameters and took \(10^{18}\)–\(10^{19}\) FLOPs to train. Language models ranged from 100 million to hundreds of billions of parameters and took \(10^{20}\)–\(10^{23}\) FLOPs, needing machines with many high-end GPUs.</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Model (year)</th><th>Parameters</th><th>Training tokens</th><th>Training compute (FLOPs)</th></tr>
+  <tr><td>GPT-3 (2020)</td><td>175 B</td><td>300 B</td><td>3.1 × 10<sup>23</sup></td></tr>
+  <tr><td>Chinchilla (2022)</td><td>70 B</td><td>1.4 T</td><td>5.8 × 10<sup>23</sup></td></tr>
+  <tr><td>PaLM (2022)</td><td>540 B</td><td>780 B</td><td>2.6 × 10<sup>24</sup></td></tr>
+  <tr><td>Llama 2 70B (2023)</td><td>70 B</td><td>2 T</td><td>≈ 8 × 10<sup>23</sup></td></tr>
+  <tr><td>Llama 3.1 405B (2024)</td><td>405 B</td><td>15.6 T</td><td>3.8 × 10<sup>25</sup></td></tr>
+</table>
+</div>
+<p style="font-family:var(--sans);font-size:.85rem;color:var(--fg-muted);margin-top:-.8rem">Figures from the models' papers, or from 6ND where the paper doesn't give compute. Frontier labs no longer publish these numbers. Independent estimates put the largest 2024–25 runs at \(10^{25}\)–\(10^{26}\) FLOPs or more.</p>
+
+<p>Such large models can't be trained on datasets with detailed human labels, which are expensive to produce and therefore limited in size. Instead they use datasets built automatically from data available on the internet, with little or no curation. These can mix modalities, such as text and images from web pages or sound and images from videos, which can be used for large-scale supervised training.</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Dataset (year)</th><th>Content</th><th>Size</th></tr>
+  <tr><td>ImageNet (2012)</td><td>1.2 M labeled images</td><td>150 GB</td></tr>
+  <tr><td>Cityscapes (2016)</td><td>25 K street scenes, pixel labels</td><td>60 GB</td></tr>
+  <tr><td>LAION-5B (2022)</td><td>5.8 B image–text pairs</td><td>240 TB</td></tr>
+  <tr><td>WMT-18 de-en (2018)</td><td>Translation pairs, ≈ 16 K book-equivalents</td><td>8 GB</td></tr>
+  <tr><td>The Pile (2020)</td><td>Mixed text, ≈ 1.6 M book-equivalents</td><td>825 GB</td></tr>
+  <tr><td>OSCAR (2020)</td><td>Multilingual web text, ≈ 12 M book-equivalents</td><td>6 TB</td></tr>
+  <tr><td><em>FineWeb (2024)</em></td><td><em>Filtered English web text, ≈ 15 T tokens</em></td><td><em>tens of TB</em></td></tr>
+</table>
+</div>
+<p style="font-family:var(--sans);font-size:.85rem;color:var(--fg-muted);margin-top:-.8rem">After Table 3.1. A "book" is about 250 pages of 2,000 characters. The last row is an addition.</p>
+
+<p>As of 2024, the most powerful models are the <strong>Large Language Models</strong> (§5.3, §7.1), trained on extremely large text datasets.</p>
+
+<div class="box modern">
+  <span class="label">In today's systems · where scaling goes next</span>
+  <p>High-quality human text is finite, and the largest runs already use a sizeable fraction of what's on the public web. Labs have responded in three ways: more careful <strong>data filtering</strong>, where a cleaner token is worth several noisy ones; <strong>synthetic data</strong> generated and checked by other models; and a newer axis, <strong>test-time compute</strong>, letting models "think" longer before answering, with its own scaling curves (§8.1). Scaling laws now describe more than one resource.</p>
+</div>
+
+<!-- ===================================================== 3.8 -->
+<h2 id="parallel">3.8 Large-scale parallel training</h2>
+<p>Training very large models needs more memory and compute than one GPU can provide, so the work has to be distributed. Several strategies exist.</p>
+
+<div class="box added">
+  <span class="label">Beyond the book · why one GPU can't hold the model</span>
+  <p>Mixed-precision training with Adam stores, for each parameter: the BF16 weight (2 bytes), its BF16 gradient (2), an FP32 master copy of the weight (4), and Adam's two FP32 statistics (4 + 4). That's <strong>16 bytes per parameter</strong> before any activations. A 70B model needs about 1.1 TB just for this, against 80 GB on an H100. Each strategy below is a different way of splitting that 1.1 TB, plus the activations, across devices.</p>
+</div>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Strategy</th><th>What gets split</th><th>What gets communicated</th><th>Limitation</th></tr>
+  <tr><td><strong>Data parallel</strong> (DDP)</td><td>The batch: each GPU holds a full model replica and processes different samples</td><td>Gradients, averaged across GPUs after each backward pass ("all-reduce") so replicas stay identical</td><td>The whole model must fit on every GPU</td></tr>
+  <tr><td><strong>Fully sharded data parallel</strong> (FSDP / ZeRO)</td><td>Batch <em>and</em> parameters, gradients and optimizer state. Each GPU stores only a shard</td><td>Parameter shards gathered just in time for each layer, then released</td><td>More communication, overlapped with computation where possible</td></tr>
+  <tr><td><strong>Pipeline parallel</strong></td><td>Layers: GPU 1 holds layers 1–10, GPU 2 holds 11–20, …</td><td>Activations passed between stages</td><td>GPUs sit idle while the pipeline fills and empties ("bubbles"). Mitigated by splitting batches into micro-batches</td></tr>
+  <tr><td><strong>Tensor parallel</strong></td><td>Individual matrix multiplications, split into blocks across GPUs</td><td>Partial results combined after each layer</td><td>Very frequent communication, so only within one tightly connected server</td></tr>
+</table>
+</div>
+
+<p>In more detail: in <strong>distributed data parallelism</strong> the model is replicated on each GPU and each replica processes a different part of the batch. During the backward pass, each GPU shares its gradient with the others so all replicas update identically. This multiplies the effective batch size by the number of devices but requires the full model to fit on each one. When it doesn't, <strong>fully sharded data parallelism</strong> spreads the parameters, gradients and optimizer states across devices as <strong>shards</strong>. When a computation needs a parameter tensor, its shards are gathered, used and released. The maximum model size then grows linearly with the number of devices, at the cost of more inter-GPU communication, which can overlap with computation. <strong>Pipeline parallelism</strong> instead assigns whole layers to different GPUs, communicating activations rather than parameters. When even a single layer doesn't fit on one device, <strong>tensor parallelism</strong> uses the structure of the matrix product to split it into block products whose partial results combine into the full product.</p>
+
+<div class="box modern">
+  <span class="label">In today's systems · combining all four</span>
+  <p>Frontier runs combine these strategies: tensor parallel inside each 8-GPU server, which has the fastest links, pipeline parallel across a few servers, and sharded data parallel across everything else. Llama 3 405B was trained on up to 16,384 H100 GPUs this way, with a fourth "context parallel" dimension that splits very long sequences across GPUs. At that scale, hardware failures are routine. Meta reported over 400 unexpected interruptions in a 54-day period, so automatic checkpointing and restart are as important as the parallelism itself.</p>
+</div>
+
+<!-- ===================================================== wrap-up -->
+<h2 id="takeaways">Key takeaways</h2>
+<ul>
+  <li>Losses are proxies chosen for their gradients. Cross-entropy's gradient is simply "predicted minus target", and contrastive losses turn similarity learning into classification.</li>
+  <li>Autoregressive models factor a sequence's probability into next-token classifications. Causal structure lets one forward pass train on every position at once, but generation stays sequential.</li>
+  <li>SGD works because noisy mini-batch gradients are cheap and good enough. Momentum and Adam fix its worst geometric problems, and AdamW is the transformer default.</li>
+  <li>Backpropagation gets every gradient for about twice the cost of a forward pass, so training costs ≈ 6ND FLOPs. Memory, not compute, is often the constraint.</li>
+  <li>The shift that made deep learning work was making architectures optimizable, not inventing better optimizers.</li>
+  <li>Large models break the classical overfitting picture (double descent), and their loss follows predictable power laws in compute, data and parameters.</li>
+  <li>Training at scale means splitting the model's ~16 bytes per parameter, plus activations, across thousands of GPUs in four complementary ways.</li>
+</ul>
+
+<h2 id="check">Check yourself</h2>
+<div class="quiz">
+  <details>
+    <summary>1. Why not train a classifier by directly minimizing the error rate?</summary>
+    <p>The error rate is piecewise constant in the weights. A small change almost never flips a prediction, so its gradient is zero almost everywhere and undefined where it jumps. Gradient descent gets no signal. Cross-entropy is smooth and keeps rewarding more confidence in the right answer even when the prediction is already correct.</p>
+  </details>
+  <details>
+    <summary>2. An LLM has validation perplexity 8 on some text. What does that mean in plain words, and what's the cross-entropy?</summary>
+    <p>On average, the model is as uncertain about each next token as if it were choosing uniformly among 8 options. Cross-entropy is \(\ln 8 \approx 2.08\) nats per token (3 bits).</p>
+  </details>
+  <details>
+    <summary>3. How does a causal transformer get thousands of training examples from one sequence in one forward pass?</summary>
+    <p>Its structure guarantees that the output at position \(t\) depends only on tokens before \(t\). So every position's output is a valid next-token prediction, and all \(T\) cross-entropy terms can be computed and summed from one pass over the full sequence.</p>
+  </details>
+  <details>
+    <summary>4. In the narrow-valley demo, why does Adam cope better than plain gradient descent?</summary>
+    <p>Plain gradient descent's step is proportional to the gradient, which is large across the steep direction and tiny along the flat one. It either crawls along the valley or oscillates across it. Adam divides each component by its typical size, which partly evens out the step sizes. (Because the valley is tilted relative to the axes, Adam's per-axis normalization only partly fixes it. Momentum fixes it in a different way, by building up speed along the consistent direction.)</p>
+  </details>
+  <details>
+    <summary>5. Roughly how many FLOPs does it take to train a 7B-parameter model on 2T tokens? How long on 1,000 GPUs at 400 TFLOP/s effective each?</summary>
+    <p>\(6 \times 7\cdot10^9 \times 2\cdot10^{12} = 8.4\times10^{22}\) FLOPs. At \(1000 \times 4\cdot10^{14} = 4\times10^{17}\) FLOP/s, that's \(2.1\times10^5\) s, or about 2.4 days.</p>
+  </details>
+  <details>
+    <summary>6. Why can't you just use data parallelism to train a 70B model on H100s?</summary>
+    <p>Data parallelism puts a full copy of the model and its training state on every GPU. At about 16 bytes per parameter, that's roughly 1.1 TB, far beyond 80 GB. You need sharding (FSDP), and usually tensor and pipeline parallelism too, to split the state itself across devices.</p>
+  </details>
+</div>
+
+<nav class="chapter-nav">
+  <a class="prev" href="02-efficient-computation.html"><small>← Previous</small>2 · Efficient Computation</a>
+  <span class="placeholder"></span>
+</nav>
+</main>
+
+<footer>
+  Adapted from <a href="https://fleuret.org/public/lbdl.pdf"><em>The Little Book of Deep Learning</em></a> by François Fleuret (v1.3), licensed under
+  <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>. This adaptation rewords, reorganizes and adds material, and is shared under the same license. Additions are marked and are not the original author's.
+</footer>
+</body>
+</html>
