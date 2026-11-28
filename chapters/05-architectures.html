@@ -69,6 +69,9 @@
   <p>The theorem says an approximation <em>exists</em>, but not that it's small or that gradient descent will find it. For general functions of \(n\) inputs, the required width can grow <strong>exponentially in \(n\)</strong>, the curse of dimensionality. Depth is the way out: as §3.5 showed, deep networks can represent many functions with exponentially fewer units by reusing intermediate features. So the theorem is about expressiveness. The practical case for depth is efficiency.</p>
 </div>
 
+<figure class="archfig"><div class="row"><div class="arch">
+<div class="io">X<span class=dim>50</span></div><div class="l t">fully-conn<span class=dim>25</span></div><div class="l">relu</div><div class="l t">fully-conn<span class=dim>10</span></div><div class="l">relu</div><div class="l t">fully-conn<span class=dim>2</span></div><div class="io">Y</div>
+</div></div><figcaption>After Fig. 5.1. Read from the bottom up: an MLP with input size 50 and two hidden layers. Shaded boxes have trainable parameters, and the grey numbers on the left are tensor sizes.</figcaption></figure>
 <p>Despite their simplicity, MLPs remain an important tool when the signal's dimension isn't too large.</p>
 
 <div class="box modern">
@@ -83,19 +86,9 @@
 <h3>LeNet-like</h3>
 <p>The original <strong>LeNet</strong> model for image classification (LeCun et al., 1998) combines a series of 2D convolutions and max-pooling layers that act as a <strong>feature extractor</strong>, followed by fully connected layers that act as an MLP and do the actual <strong>classification</strong>. Here's a small LeNet-like network for 28×28 handwritten digits, after the book's Fig. 5.2:</p>
 
-<div class="table-wrap">
-<table>
-  <tr><th>Layer</th><th>Hyperparameters</th><th>Output shape</th></tr>
-  <tr><td>input</td><td></td><td>1&nbsp;×&nbsp;28&nbsp;×&nbsp;28</td></tr>
-  <tr><td>conv-2d</td><td>32 filters, k = 5</td><td>32&nbsp;×&nbsp;24&nbsp;×&nbsp;24</td></tr>
-  <tr><td>max-pool, relu</td><td>k = 3</td><td>32&nbsp;×&nbsp;8&nbsp;×&nbsp;8</td></tr>
-  <tr><td>conv-2d</td><td>64 filters, k = 5</td><td>64&nbsp;×&nbsp;4&nbsp;×&nbsp;4</td></tr>
-  <tr><td>max-pool, relu</td><td>k = 2</td><td>64&nbsp;×&nbsp;2&nbsp;×&nbsp;2</td></tr>
-  <tr><td>reshape</td><td></td><td>256</td></tr>
-  <tr><td>fully-conn, relu</td><td></td><td>200</td></tr>
-  <tr><td>fully-conn</td><td></td><td>10 logits, one per digit</td></tr>
-</table>
-</div>
+<figure class="archfig"><div class="row"><div class="arch">
+<div class="io">X<span class=dim>1×28×28</span></div><div class="l t">conv-2d<small>k=5</small><span class=dim>32×24×24</span><span class=note>feature extractor (convolutional)</span></div><div class="l">maxpool<small>k=3</small><span class=dim>32×8×8</span></div><div class="l">relu</div><div class="l t">conv-2d<small>k=5</small><span class=dim>64×4×4</span></div><div class="l">maxpool<small>k=2</small><span class=dim>64×2×2</span></div><div class="l">relu</div><div class="l">reshape<span class=dim>256</span></div><div class="l t">fully-conn<span class=dim>200</span><span class=note>classifier (an MLP)</span></div><div class="l">relu</div><div class="l t">fully-conn<span class=dim>10</span></div><div class="io">P̂(Y)</div>
+</div></div><figcaption>After Fig. 5.2. A small LeNet-like network for 28×28 handwritten digits. The convolutional half reduces 784 pixels to 256 features. The second half is a one-hidden-layer MLP producing 10 logits.</figcaption></figure>
 <p>The convolutional half reduces the 784 input pixels to a 256-dimensional feature vector. The second half is a one-hidden-layer perceptron that maps those features to 10 class scores. This blueprint was reused by many models that are essentially larger versions, such as <strong>AlexNet</strong> (Krizhevsky et al., 2012, 60 million parameters, the 2012 breakthrough from the foreword) and the <strong>VGG</strong> family (Simonyan &amp; Zisserman, 2014, up to 138 million).</p>
 
 <h3>Residual networks</h3>
@@ -107,6 +100,15 @@
   <li>a 1×1 convolution expands back to 4C;</li>
 </ol>
 <p>each followed by batch norm, with ReLUs in between, and the input added back at the end.</p>
+<figure class="archfig"><div class="row">
+<div><div class="arch tight">
+<div class="io">X<span class=dim>C×H×W</span></div><div class="grp res"><div class="l t">conv-2d<small>k=1</small><span class=dim>C/4×H×W</span></div><div class="l t">batchnorm</div><div class="l">relu</div><div class="l t">conv-2d<small>k=3 p=1</small><span class=dim>C/4×H×W</span></div><div class="l t">batchnorm</div><div class="l">relu</div><div class="l t">conv-2d<small>k=1</small><span class=dim>C×H×W</span></div><div class="l t">batchnorm</div><div class="plus">+</div></div><div class="l">relu</div><div class="io">Y<span class=dim>C×H×W</span></div>
+</div><div class="cap">Residual block</div></div>
+<div><div class="arch tight">
+<div class="io">X<span class=dim>D×H×W</span></div><div class="grp res"><div class="l t">conv-2d<small>k=1</small><span class=dim>C×H×W</span></div><div class="l t">batchnorm</div><div class="l">relu</div><div class="l t">conv-2d<small>k=3 s=S p=1</small><span class=dim>C×H/S×W/S</span></div><div class="l t">batchnorm</div><div class="l">relu</div><div class="l t">conv-2d<small>k=1</small><span class=dim>4C×H/S×W/S</span></div><div class="l t">batchnorm</div><div class="plus">+</div><div class="short">conv 1×1 s=S<br>+ BN</div></div><div class="l">relu</div><div class="io">Y<span class=dim>4C×H/S×W/S</span></div>
+</div><div class="cap">Downscaling residual block</div></div>
+</div><figcaption>After Figs. 5.3 and 5.4. The red rail is the residual connection. Left: 1×1 convs squeeze to C/4 channels, the 3×3 does the spatial work, and a 1×1 restores C. Right: the downscaling block changes channels and (with stride S) resolution, so its shortcut needs its own strided 1×1 convolution to match shapes.</figcaption></figure>
+
 
 <div class="box">
   <span class="label">Intuition · what the bottleneck buys</span>
@@ -115,25 +117,14 @@
 
 <p>To end with classification logits, the network <strong>reduces spatial size in stages</strong>. Each section starts with a <strong>downscaling residual block</strong>, which halves height and width and doubles the channel count, followed by ordinary residual blocks. The downscaling block's residual connection must change the tensor's shape, which it does with a 1×1 convolution of stride 2.</p>
 
-<div class="table-wrap">
-<table>
-  <tr><th>Stage</th><th>What happens</th><th>Output shape</th><th>Parameters</th></tr>
-  <tr><td>input</td><td>RGB image</td><td>3&nbsp;×&nbsp;224&nbsp;×&nbsp;224</td><td></td></tr>
-  <tr><td>stem</td><td>conv 7×7, stride 2 → BN → ReLU → max-pool 3×3, stride 2</td><td>64&nbsp;×&nbsp;56&nbsp;×&nbsp;56</td><td>9.5 K</td></tr>
-  <tr><td>section&nbsp;1</td><td>3 bottleneck blocks (no downscaling, channels ×4)</td><td>256&nbsp;×&nbsp;56&nbsp;×&nbsp;56</td><td>0.22 M</td></tr>
-  <tr><td>section&nbsp;2</td><td>4 blocks, first downscales</td><td>512&nbsp;×&nbsp;28&nbsp;×&nbsp;28</td><td>1.22 M</td></tr>
-  <tr><td>section&nbsp;3</td><td>6 blocks, first downscales</td><td>1024&nbsp;×&nbsp;14&nbsp;×&nbsp;14</td><td>7.10 M</td></tr>
-  <tr><td>section&nbsp;4</td><td>3 blocks, first downscales</td><td>2048&nbsp;×&nbsp;7&nbsp;×&nbsp;7</td><td>14.96 M</td></tr>
-  <tr><td>head</td><td>average-pool 7×7 → fully connected</td><td>1000 logits</td><td>2.05 M</td></tr>
-  <tr><td><b>total</b></td><td>16 bottleneck blocks × 3 convs + stem + head = 50 weight layers</td><td></td><td><b>25.6 M</b></td></tr>
-</table>
-</div>
-<p style="font-family:var(--sans);font-size:.85rem;color:var(--fg-muted);margin-top:-.8rem">After Fig. 5.5. I computed the parameter counts from the architecture. They add up to the published 25.6 M.</p>
+<figure class="archfig"><div class="row"><div class="arch">
+<div class="io">X<span class=dim>3×224×224</span></div><div class="l t">conv-2d<small>k=7 s=2 p=3</small><span class=dim>64×112×112</span><span class=note>stem · 9.5 K params</span></div><div class="l t">batchnorm</div><div class="l">relu</div><div class="l">maxpool<small>k=3 s=2 p=1</small><span class=dim>64×56×56</span></div><div class="l t">dresblock<small>S=1</small><span class=dim>256×56×56</span></div><div class="grp rep"><div class="l t">resblock</div><div class="x">×2</div><span class="note">section 1 · 0.22 M</span></div><div class="l t">dresblock<small>S=2</small><span class=dim>512×28×28</span></div><div class="grp rep"><div class="l t">resblock</div><div class="x">×3</div><span class="note">section 2 · 1.22 M</span></div><div class="l t">dresblock<small>S=2</small><span class=dim>1024×14×14</span></div><div class="grp rep"><div class="l t">resblock</div><div class="x">×5</div><span class="note">section 3 · 7.10 M</span></div><div class="l t">dresblock<small>S=2</small><span class=dim>2048×7×7</span></div><div class="grp rep"><div class="l t">resblock</div><div class="x">×2</div><span class="note">section 4 · 14.96 M</span></div><div class="l">avgpool<small>k=7</small><span class=dim>2048×1×1</span></div><div class="l">reshape<span class=dim>2048</span></div><div class="l t">fully-conn<span class=dim>1000</span><span class=note>head · 2.05 M</span></div><div class="io">P̂(Y)</div>
+</div></div><figcaption>After Fig. 5.5. ResNet-50: a stem, then four sections, each starting with a downscaling block followed by ordinary residual blocks (16 blocks of 3 convolutions, plus the stem and head = 50 weight layers). The right-hand notes give parameter counts I computed from the architecture. They add up to the published 25.6 M.</figcaption></figure>
 
 <p>Surprisingly, the first section doesn't downscale. It only multiplies the channel count by 4. The last block outputs a \(2048\times7\times7\) tensor, which a 7×7 average pool turns into a 2048-dimensional vector, and a final fully connected layer maps that to logits for 1,000 classes.</p>
 
 <div class="box added">
-  <span class="label">Beyond the book · read the table's shape, not just its numbers</span>
+  <span class="label">Beyond the book · read the diagram's shape, not just its numbers</span>
   <p>Two patterns are typical of convnets. First, <strong>spatial size shrinks while channels grow</strong>: from 224×224×3 to 7×7×2048. The network trades "where" for "what", ending with a coarse grid of very rich descriptors. Second, <strong>parameters concentrate in the deep, narrow-resolution layers</strong> (section 4 holds 59% of them), while <strong>computation concentrates early</strong>, where each filter runs at many more positions. ResNet-50 needs about 4 billion multiply-adds per 224×224 image.</p>
 </div>
 
@@ -186,9 +177,22 @@
 </figure>
 
 <p>The <strong>encoder</strong> maps input tokens \(X_1,\dots,X_T\) to vectors with an embedding layer (§4.9), adds a positional encoding (§4.10), and processes the result through several self-attention and feed-forward blocks into a refined representation \(Z_1,\dots,Z_T\). The <strong>decoder</strong> takes the output tokens produced so far, \(Y_1,\dots,Y_{S-1}\), embeds them and adds positions in the same way, then alternates causal self-attention, cross-attention and feed-forward blocks to produce logits for the next tokens. Its cross-attention takes keys and values from the encoder's \(Z_1,\dots,Z_T\). That's how the output depends on the input sentence. Because everything is causal, the model trains by minimizing the cross-entropy summed over the whole sequence (§3.2).</p>
+<figure class="archfig"><div class="row">
+<div><div class="arch tight">
+<div class="io">X₁, …, X<sub>T</sub><span class=dim>T</span></div><div class="l t">embed<span class=dim>T×D</span></div><div class="l">+ pos-enc</div><div class="grp rep"><div class="l t">self-att block</div><div class="l t">ffw block</div><div class="x">×N</div></div><div class="io">Z₁, …, Z<sub>T</sub><span class=dim>T×D</span></div>
+</div><div class="cap">Encoder</div></div>
+<div><div class="arch tight">
+<div class="io">0, Y₁, …, Y<sub>S−1</sub><span class=dim>S</span></div><div class="l t">embed<span class=dim>S×D</span></div><div class="l">+ pos-enc</div><div class="grp rep"><div class="l t">causal self-att</div><div class="l t">cross-att<small>keys, values ← Z</small></div><div class="l t">ffw block</div><div class="x">×N</div></div><div class="l t">fully-conn<span class=dim>S×V</span></div><div class="io">P̂(Y₁), …, P̂(Y<sub>S</sub> | Y<sub>&lt;S</sub>)</div>
+</div><div class="cap">Decoder</div></div>
+</div><figcaption>After Fig. 5.7. The original encoder–decoder Transformer for translation. The encoder reads the whole source sentence. The decoder generates the translation one token at a time, and in every block its cross-attention looks up the encoder's output Z.</figcaption></figure>
+
 
 <h3>Generative Pre-trained Transformer</h3>
 <p>The <strong>GPT</strong> (Radford et al., 2018, 2019) is a purely autoregressive model: a stack of causal self-attention and feed-forward blocks, in effect a causal version of the original encoder, with no cross-attention and no separate encoder. It takes \(0, X_1,\dots,X_{T-1}\) (a start token followed by the sequence) and predicts \(\hat P(X_1),\dots,\hat P(X_T\mid X_{t&lt;T})\). This class of models <strong>scales extremely well</strong>, up to hundreds of billions of parameters (Brown et al., 2020). Chapter 7 returns to its use for text generation.</p>
+<figure class="archfig"><div class="row"><div class="arch">
+<div class="io">0, X₁, …, X<sub>T−1</sub><span class=dim>T</span></div><div class="l t">embed<span class=dim>T×D</span></div><div class="l">+ pos-enc</div><div class="grp rep"><div class="l t">causal self-att block</div><div class="l t">ffw block</div><div class="x">×N</div></div><div class="l t">fully-conn<span class=dim>T×V</span></div><div class="io">P̂(X₁), …, P̂(X<sub>T</sub> | X<sub>&lt;T</sub>)</div>
+</div></div><figcaption>After Fig. 5.8. GPT: the decoder above with the encoder and cross-attention removed. One block of the ×N stack is drawn in detail in the block diagram earlier in this section.</figcaption></figure>
+
 
 <div class="demo" data-demo="transformer-explorer">
   <div class="controls">
@@ -244,6 +248,9 @@
 <p>Transformers have also been applied to image classification with the <strong>Vision Transformer</strong> (ViT, Dosovitskiy et al., 2020). It cuts the three-channel image into \(M\) patches of \(P\times P\) pixels and flattens each one, giving a sequence \(X_1,\dots,X_M\) of shape \(M\times 3P^2\). That sequence is multiplied by a trainable matrix \(W^E\) of shape \(3P^2\times D\) to give an \(M\times D\) sequence. One extra trainable vector \(E_0\) is placed in front, and the resulting \((M+1)\times D\) sequence \(E_0,\dots,E_M\), plus positional encodings, goes through a stack of self-attention and feed-forward blocks.</p>
 <p>The first output, \(Z_0\), corresponds to \(E_0\) and isn't tied to any part of the image. A two-hidden-layer MLP turns it into the final \(C\) logits. This kind of token, added purely for reading out a prediction, was introduced with BERT (Devlin et al., 2018) and is called a <strong>CLS token</strong>.</p>
 
+<figure class="archfig"><div class="row"><div class="arch">
+<div class="io">image<span class=dim>3×H×W</span></div><div class="l">cut into P×P patches<span class=dim>M×3P²</span></div><div class="l t">× W<sub>E</sub><span class=dim>M×D</span></div><div class="l t">prepend E₀ (CLS)<span class=dim>(M+1)×D</span></div><div class="l">+ pos-enc</div><div class="grp rep"><div class="l t">self-att block</div><div class="l t">ffw block</div><div class="x">×N</div></div><div class="l">take Z₀<span class=dim>D</span><span class=note>image encoder ends here</span></div><div class="l t">fully-conn</div><div class="l">gelu</div><div class="l t">fully-conn</div><div class="l">gelu</div><div class="l t">fully-conn<span class=dim>C</span><span class=note>MLP readout</span></div><div class="io">P̂(Y)</div>
+</div></div><figcaption>After Fig. 5.9. The Vision Transformer: patches become tokens, a learned CLS token is put in front, a stack of ordinary transformer blocks processes them, and only the CLS position's output is read out as class logits.</figcaption></figure>
 <div class="demo" data-demo="vit-patches">
   <div class="pair">
     <div><span>224 × 224 image split into patches (hover over one)</span><canvas class="img" aria-label="Image divided into patches"></canvas></div>

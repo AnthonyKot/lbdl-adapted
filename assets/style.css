@@ -432,3 +432,71 @@ details.more > :last-child { margin-bottom: 0.3rem; }
 .rag-hits li { background: var(--bg); border: 1px solid var(--rule); border-radius: 6px; padding: 0.5rem 0.7rem; margin-bottom: 0.4rem; }
 .rag-score { color: var(--fg-muted); font-size: 0.78rem; margin-left: 0.4rem; }
 .rag-prompt { white-space: pre-wrap; margin: 0.5rem 0 0; font-size: 0.8rem; }
+
+/* ---------- architecture diagrams (book convention: data flows upward) ---------- */
+.archfig { margin: 2rem 0; }
+.archfig .row { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-end; gap: 1.5rem 2.5rem; }
+.arch {
+  display: flex; flex-direction: column-reverse; align-items: center;
+  font-family: var(--sans); font-size: 0.82rem; padding: 0 6.5rem 0 7rem;
+}
+.arch.tight { padding: 0 2.5rem 0 5rem; }
+.arch > *, .arch .grp > * { position: relative; }
+/* upward arrow between consecutive items */
+.arch > * + *, .arch .grp > * + * { margin-bottom: 20px; }
+.arch > * + *::before, .arch .grp > * + *::before {
+  content: ""; position: absolute; left: 50%; bottom: -19px; width: 2px; height: 16px; margin-left: -1px; background: var(--fg-muted);
+}
+.arch > * + *::after, .arch .grp > * + *::after {
+  content: ""; position: absolute; left: 50%; bottom: -5px; width: 7px; height: 7px; margin-left: -3.5px;
+  border-left: 2px solid var(--fg-muted); border-top: 2px solid var(--fg-muted); transform: rotate(45deg); box-sizing: border-box;
+}
+.arch .io { font-family: var(--serif); font-style: italic; font-size: 1rem; padding: 0.1rem 0.4rem; }
+.arch .l {
+  min-width: 8.5rem; text-align: center; padding: 0.32rem 0.8rem; line-height: 1.25;
+  border: 1px solid var(--rule); background: var(--bg); border-radius: 6px;
+}
+.arch .l.t { background: var(--accent-soft); border-color: var(--accent); font-weight: 600; }
+.arch .l.big { padding: 0.6rem 0.8rem; }
+.arch .l small { display: block; font-weight: 500; color: var(--accent); font-size: 0.72rem; font-family: var(--mono); }
+.arch .dim { position: absolute; right: calc(100% + 0.7rem); top: 50%; transform: translateY(-50%); white-space: nowrap; color: var(--fg-muted); font: 0.72rem var(--mono); }
+.arch .note { position: absolute; left: calc(100% + 0.7rem); top: 50%; transform: translateY(-50%); white-space: nowrap; color: var(--fg-muted); font-size: 0.72rem; }
+.arch .plus { width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid var(--fg-muted); background: var(--bg); display: flex; align-items: center; justify-content: center; font-weight: 700; z-index: 1; }
+/* groups: repeated (dashed, ×N) and residual (red rail on the right) */
+.arch .grp { display: flex; flex-direction: column-reverse; align-items: center; }
+.arch .grp.rep { border: 1.5px dashed var(--fg-muted); border-radius: 10px; padding: 0.7rem 2.6rem 0.8rem; }
+.arch .grp.rep > .x { position: absolute; right: 0.5rem; top: 0.35rem; margin: 0; color: var(--fg-muted); font-size: 0.75rem; font-weight: 650; }
+.arch .grp.rep > .x::before, .arch .grp.rep > .x::after { display: none; }
+.arch .grp.res::after {
+  content: ""; position: absolute; left: 50%; right: -1.6rem; top: 11px; bottom: -12px; margin: 0;
+  border: 2px solid #d1495b; border-left: none; border-radius: 0 8px 8px 0; transform: none; width: auto; height: auto; background: none;
+}
+.arch .grp.res { padding-right: 0; }
+.arch .grp.res > .short { position: absolute; right: -1.6rem; top: 50%; transform: translate(50%, -50%); margin: 0; z-index: 1; background: var(--bg); border: 1px solid #d1495b; border-radius: 6px; padding: 0.2rem 0.45rem; font-size: 0.72rem; white-space: nowrap; color: #d1495b; }
+.arch .grp.res > .short::before, .arch .grp.res > .short::after { display: none; }
+.archfig figcaption { text-align: center; max-width: 34rem; margin: 0.8rem auto 0; }
+.archfig .cap { text-align: center; font-family: var(--sans); font-size: 0.8rem; font-weight: 650; color: var(--fg-muted); margin-top: 0.4rem; }
+@media (max-width: 600px) {
+  .arch { padding: 0 1.5rem 0 5.5rem; font-size: 0.76rem; }
+  .arch .note { display: none; }
+  .arch .grp.rep { padding: 0.6rem 1.2rem 0.7rem; }
+}
+.arch .grp > .note { margin: 0; }
+.arch .grp > .note::before, .arch .grp > .note::after { display: none; }
+.arch.tight { padding: 0 1.5rem 0 4.2rem; }
+.arch.tight .grp.rep { padding: 0.7rem 1.4rem 0.8rem; }
+.arch .grp.res > .short { left: calc(100% + 1.6rem + 6px); right: auto; transform: translateY(-50%); text-align: left; line-height: 1.3; }
+.arch.tight .grp.rep { padding: 0.7rem 2.1rem 0.8rem 1.4rem; }
+.arch .grp.rep > .x { right: 0.4rem; top: 0.2rem; }
+/* shared SVG figure styles */
+.fig-svg text { font-family: var(--sans); }
+.fig-svg .c { fill: var(--bg); stroke: var(--fg-muted); stroke-width: 1; }
+.fig-svg .ch { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; }
+.fig-svg .cm { fill: var(--bg-soft); stroke: var(--rule); }
+.fig-svg .tr { fill: var(--accent-soft); stroke: var(--accent); }
+.fig-svg .ln { stroke: var(--fg-muted); stroke-width: 1.3; fill: none; }
+.fig-svg .lh { stroke: var(--accent); stroke-width: 1.8; fill: none; }
+.fig-svg .lr { stroke: #d1495b; stroke-width: 1.8; fill: none; }
+.fig-svg .t { font-size: 12px; fill: var(--fg); }
+.fig-svg .s { font-size: 10.5px; fill: var(--fg-muted); }
+.fig-svg .h { font-size: 12px; font-weight: 650; fill: var(--fg); }
