@@ -400,3 +400,13 @@ footer a { color: var(--fg-muted); }
 .demo table.tx-shapes td, .demo table.tx-shapes th { padding: 0.35rem 0.5rem; white-space: nowrap; }
 .demo table.tx-shapes td:nth-child(n+2), .demo table.tx-shapes th:nth-child(n+2) { font-family: var(--mono); font-size: 0.78rem; }
 .demo table.tx-shapes td:last-child, .demo table.tx-shapes th:last-child { text-align: right; }
+
+/* ---------- chapter 7 demo bits ---------- */
+.tg-out { font: 0.95rem/1.6 var(--mono); background: var(--bg); border: 1px solid var(--rule); border-radius: 8px; padding: 0.8rem 0.9rem; min-height: 7rem; max-height: 14rem; overflow-y: auto; white-space: pre-wrap; word-break: break-word; }
+.tg-out b { color: var(--accent); }
+.tg-cursor { color: var(--accent); animation: tgblink 1s steps(1) infinite; }
+@keyframes tgblink { 50% { opacity: 0; } }
+.fewshot { font: 0.82rem/1.55 var(--mono); background: var(--bg-soft); border: 1px solid var(--rule); border-radius: 8px; padding: 0.4rem 0.9rem; }
+.fewshot p { margin: 0.5rem 0; }
+.fewshot mark { background: var(--added-soft); color: var(--added); font-weight: 700; padding: 0 0.15rem; border-radius: 3px; }
+.demo button:disabled { opacity: 0.5; cursor: default; }

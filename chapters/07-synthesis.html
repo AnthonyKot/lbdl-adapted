@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>7 · Synthesis — The Little Book of Deep Learning (adapted)</title>
+<script>try{var t=localStorage.getItem("lbdl-theme");if(t)document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+<link rel="stylesheet" href="../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/style.css">
+<script defer src="../assets/vendor/katex/katex.min.js"></script>
+<script defer src="../assets/vendor/katex/contrib/auto-render.min.js"></script>
+<script defer src="../assets/book.js"></script>
+<script defer src="../assets/demos/common.js"></script>
+<script defer src="../assets/demos/textgen.js"></script>
+<script defer src="../assets/demos/diffusion-core.js"></script>
+<script defer src="../assets/demos/diffusion.js"></script>
+</head>
+<body>
+
+<header class="topbar">
+  <a class="title" href="../index.html">Little Book of Deep Learning</a>
+  <span>Ch. 7</span>
+  <span class="spacer"></span>
+  <button class="theme-toggle" type="button">Theme</button>
+  <div class="progress"></div>
+</header>
+
+<main>
+<p class="kicker">Part III · Applications · Chapter 7</p>
+<h1>Synthesis</h1>
+<p class="lede">The second family of applications: not predicting one answer, but <em>generating</em> new samples (text, images) that look as if they came from the training data. How LLMs write and how chat assistants are made from them, and how diffusion models turn pure noise into pictures.</p>
+
+<div class="legend-note">
+  <span class="chip added">Beyond the book</span> added or expanded material ·
+  <span class="chip modern">In today's systems</span> links to current models ·
+  <span class="chip intuition">Intuition</span> mental models
+  <br>Sections: <a href="#text">7.1 Text generation</a> · <a href="#image">7.2 Image generation</a>
+</div>
+
+<p>A second category of applications, distinct from prediction, is <strong>synthesis</strong>: fitting a <strong>density model</strong> to training samples (§1.4) and providing a way to <strong>sample</strong> from it.</p>
+
+<div class="box">
+  <span class="label">Intuition · prediction vs synthesis</span>
+  <p>Chapter 6 ended with a lesson: when many answers are plausible, a model trained to predict "the" answer returns their blurry average. A generative model instead learns the whole <em>distribution</em> of plausible answers and draws <em>one</em> of them, sharp and specific, and a different one each time. The two approaches here do that in different ways. LLMs break a text into a chain of small classification decisions and sample each. Diffusion models break an image into a chain of small denoising steps and sample each.</p>
+</div>
+
+<!-- ===================================================== 7.1 -->
+<h2 id="text">7.1 Text generation</h2>
+<p>The standard approach to text synthesis is an attention-based <strong>autoregressive</strong> model. A very successful one is the GPT (Radford et al., 2018) described in §5.3. The architecture has been scaled to very large models such as OpenAI's 175-billion-parameter <strong>GPT-3</strong> (Brown et al., 2020): 96 self-attention blocks with 96 heads each, tokens of dimension 12,288, and a hidden dimension of 49,152 in the MLPs. You can explore exactly this configuration in the transformer explorer of §5.3.</p>
+<p>Trained on a very large dataset, such a model becomes a <strong>Large Language Model</strong> (LLM), with remarkably powerful properties. Beyond the syntax and grammar of language, it must absorb very diverse <strong>knowledge</strong> just to predict the next word in "The capital of Japan is", "if water is heated to 100 degrees Celsius it turns into", or "because her puppy was sick, Jane was".</p>
+
+<div class="box">
+  <span class="label">Intuition · why next-word prediction forces understanding</span>
+  <p>Each of those three prompts needs a different kind of competence to complete well: a fact (Tokyo), physics (steam), and a model of human emotion (sad, worried). Next-token prediction is a single objective that rewards <em>all</em> of them at once, across every kind of text on the internet. To keep lowering its loss, the model has to pick up whatever structure makes the next word predictable, and much of that structure is knowledge about the world. That's the key idea behind LLMs.</p>
+</div>
+
+<div class="demo" data-demo="textgen">
+  <div class="tg-out" aria-live="polite"></div>
+  <canvas style="margin-top:.7rem" aria-label="Next-character probabilities before and after sampling adjustments"></canvas>
+  <div class="readout">
+    <span>Longest stretch copied verbatim from the training text: <b data-out="copy"></b></span>
+  </div>
+  <div class="controls">
+    <label><span>Context length (characters the model looks back) = <b data-out="order"></b></span><input type="range" data-k="order" min="1" max="8" step="1" value="4"></label>
+    <label><span>Temperature = <b data-out="temp"></b></span><input type="range" data-k="temp" min="0.05" max="2.5" step="0.05" value="0.8"></label>
+    <label><span>Top-k = <b data-out="topk"></b></span><input type="range" data-k="topk" min="0" max="15" step="1" value="0"></label>
+    <label><span>Top-p (nucleus) = <b data-out="topp"></b></span><input type="range" data-k="topp" min="0.3" max="1" step="0.05" value="1"></label>
+    <label><span>Prompt</span><input type="text" data-k="prompt" value="the model "></label>
+  </div>
+  <div class="buttons">
+    <button data-action="step">Next character</button>
+    <button data-action="gen">Generate 200 more</button>
+    <button data-action="reset">Clear (restart from prompt)</button>
+  </div>
+  <p class="hint">A real, if tiny, language model built in your browser: it counts which character follows each context in a training text of <b data-out="size"></b> characters (written for this page), then generates autoregressively, one character at a time, exactly as in §3.2. The bars show the next-character distribution for the current context. <strong>Context 1–2:</strong> letter soup with English-like spelling. <strong>3–5:</strong> real words, broken grammar. <strong>7–8:</strong> fluent, but check the "copied verbatim" counter: with long contexts, a counting model has seen each context only once and just <em>recites its training text</em>. Turn the temperature down to about 0.1 to watch it fall into loops, or up to 2 to watch it fall apart. An LLM avoids memorizing like this because its network <em>generalizes</em> across contexts it has never seen, using trillions of training tokens rather than under 2,000 characters.</p>
+</div>
+
+<div class="box added">
+  <span class="label">Beyond the book · how a token is actually chosen</span>
+  <p>The model outputs a distribution. A <strong>decoding strategy</strong> turns it into a choice:</p>
+  <ul>
+    <li><strong>Greedy:</strong> always take the most likely token. Deterministic, but prone to dull, repetitive loops.</li>
+    <li><strong>Temperature \(T\):</strong> divide the logits by \(T\) before the softmax (§3.1). \(T&lt;1\) sharpens the distribution (safer), \(T&gt;1\) flattens it (more creative, more errors).</li>
+    <li><strong>Top-k:</strong> sample only among the \(k\) most likely tokens.</li>
+    <li><strong>Top-p / nucleus sampling:</strong> sample among the smallest set of tokens whose probabilities add up to \(p\). It adapts: one candidate when the model is sure, many when it isn't.</li>
+  </ul>
+  <p>The same model can be made to write precise code (low temperature) or brainstorm (higher temperature, nucleus sampling). Nothing about the model changes, only how its output distribution is sampled.</p>
+</div>
+
+<p>One consequence of this broad knowledge is the ability to do <strong>few-shot prediction</strong>, where only a handful of examples are available. The examples are simply placed in the prompt, and the model continues the pattern. Here's what even a small GPT (120 million parameters, from Hugging Face) does when given the beginning of each line as a prompt. The highlighted part is what the model generated:</p>
+
+<div class="fewshot">
+  <p>I: I love apples, O: positive, I: music is my passion, O: positive, I: my job is boring, O: negative, I: frozen pizzas are awesome, O: <mark>positive,</mark></p>
+  <p>I: I love apples, O: positive, I: music is my passion, O: positive, I: my job is boring, O: negative, I: frozen pizzas taste like cardboard, O: <mark>negative,</mark></p>
+  <p>I: water boils at 100 degrees, O: physics, I: the square root of two is irrational, O: mathematics, I: the set of prime numbers is infinite, O: mathematics, I: gravity is proportional to the mass, O: <mark>physics,</mark></p>
+  <p>I: water boils at 100 degrees, O: physics, I: the square root of two is irrational, O: mathematics, I: the set of prime numbers is infinite, O: mathematics, I: squares are rectangles, O: <mark>mathematics,</mark></p>
+</div>
+<p style="font-family:var(--sans);font-size:.85rem;color:var(--fg-muted);margin-top:-.4rem">After Fig. 7.1 of the original.</p>
+
+<p>More surprisingly, given a carefully crafted prompt, such models show abilities in question answering, problem solving and <strong>chain-of-thought</strong> that look eerily close to high-level reasoning (Chowdhery et al., 2022; Bubeck et al., 2023). Because of these capabilities, they're sometimes called <strong>foundation models</strong> (Bommasani et al., 2021).</p>
+
+<div class="box added">
+  <span class="label">Beyond the book · in-context learning is not training</span>
+  <p>In the examples above, <em>no weights change</em>. The model "learns" the task from the prompt alone, within a single forward pass. This is <strong>in-context learning</strong>. Mechanistically, attention lets later tokens look up and copy patterns from earlier ones. The induction heads of §4.8, which complete "A B … A → B", are one known building block. In-context learning appears gradually as models and data grow, and it's what makes a single pre-trained model usable for thousands of tasks without fine-tuning.</p>
+</div>
+
+<p>Despite all this knowledge, such a model may be unsuitable for practical use, particularly when interacting with people. Many situations need responses that follow the statistics of a <strong>helpful dialogue with an assistant</strong>. That's not the statistics of the available large training sets, which mix novels, encyclopedias, forum posts and blogs. Ask a raw pre-trained model a question and it may answer, or continue with more questions, as if it were writing a quiz page.</p>
+<p>The gap is closed by <strong>fine-tuning</strong> the language model (§3.6). The dominant strategy is <strong>Reinforcement Learning from Human Feedback</strong> (RLHF, Ouyang et al., 2022). People create small labelled training sets, either by writing good responses or by rating generated ones. Written responses are used directly to fine-tune the model. Ratings train a <strong>reward network</strong> that predicts the rating, which then serves as the target for fine-tuning the language model with standard reinforcement learning.</p>
+
+<figure>
+<svg viewBox="0 0 600 150" width="100%" role="img" aria-label="Three stages: supervised fine-tuning, reward model training, reinforcement learning">
+  <style>.rl-b{fill:var(--bg-soft);stroke:var(--rule)}.rl-h{font:600 12px var(--sans);fill:var(--fg)}.rl-t{font:11px var(--sans);fill:var(--fg-muted)}.rl-a{stroke:var(--fg-muted);stroke-width:1.5;fill:none}</style>
+  <defs><marker id="rla" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0L10,5L0,10z" fill="var(--fg-muted)"/></marker></defs>
+  <rect class="rl-b" x="5" y="20" width="180" height="110" rx="8"/>
+  <text class="rl-h" x="95" y="42" text-anchor="middle">1 · Supervised fine-tuning</text>
+  <text class="rl-t" x="95" y="64" text-anchor="middle">people write ideal answers</text>
+  <text class="rl-t" x="95" y="80" text-anchor="middle">to prompts; train the LLM</text>
+  <text class="rl-t" x="95" y="96" text-anchor="middle">on them (cross-entropy)</text>
+  <text class="rl-t" x="95" y="118" text-anchor="middle">→ model that answers</text>
+  <path class="rl-a" d="M185 75 H210" marker-end="url(#rla)"/>
+  <rect class="rl-b" x="212" y="20" width="180" height="110" rx="8"/>
+  <text class="rl-h" x="302" y="42" text-anchor="middle">2 · Reward model</text>
+  <text class="rl-t" x="302" y="64" text-anchor="middle">model writes several answers;</text>
+  <text class="rl-t" x="302" y="80" text-anchor="middle">people rank them; a network</text>
+  <text class="rl-t" x="302" y="96" text-anchor="middle">learns to predict the ranking</text>
+  <text class="rl-t" x="302" y="118" text-anchor="middle">→ automatic "judge"</text>
+  <path class="rl-a" d="M392 75 H417" marker-end="url(#rla)"/>
+  <rect class="rl-b" x="419" y="20" width="176" height="110" rx="8"/>
+  <text class="rl-h" x="507" y="42" text-anchor="middle">3 · Reinforcement learning</text>
+  <text class="rl-t" x="507" y="64" text-anchor="middle">LLM generates, the judge</text>
+  <text class="rl-t" x="507" y="80" text-anchor="middle">scores, policy gradient (PPO)</text>
+  <text class="rl-t" x="507" y="96" text-anchor="middle">makes high scores likelier</text>
+  <text class="rl-t" x="507" y="118" text-anchor="middle">→ assistant</text>
+</svg>
+<figcaption>The InstructGPT recipe (Ouyang et al., 2022) behind the first ChatGPT. Notably, people preferred the answers of a 1.3B-parameter InstructGPT over those of the original 175B GPT-3. Alignment with what users want mattered more than size.</figcaption>
+</figure>
+
+<div class="box added">
+  <span class="label">Beyond the book · a chat is just a document being continued</span>
+  <p>Under the hood, a conversation is laid out as one text with special tokens marking who speaks, and the model simply continues it. In Llama 3's format, for example:</p>
+<pre><code>&lt;|begin_of_text|&gt;&lt;|start_header_id|&gt;system&lt;|end_header_id|&gt;
+
+You are a helpful assistant.&lt;|eot_id|&gt;&lt;|start_header_id|&gt;user&lt;|end_header_id|&gt;
+
+What is the capital of Japan?&lt;|eot_id|&gt;&lt;|start_header_id|&gt;assistant&lt;|end_header_id|&gt;
+
+</code></pre>
+  <p>Generation starts right there and stops when the model emits <code>&lt;|eot_id|&gt;</code>. The "system prompt" is just the first part of the document. Fine-tuning teaches the model what an assistant turn in this format should look like, so the same next-token machinery now produces helpful replies instead of web-page continuations.</p>
+</div>
+
+<div class="box modern">
+  <span class="label">In today's systems · after RLHF</span>
+  <ul>
+    <li><strong>DPO</strong> (Direct Preference Optimization, 2023) skips the separate reward network and the RL loop. It turns preference pairs ("A is better than B") directly into a classification-like loss on the LLM. It's simpler and widely used for open models.</li>
+    <li><strong>AI feedback.</strong> Rankings can be produced by another model following written principles, for example Anthropic's Constitutional AI (2022), which reduces the need for human labels on every example.</li>
+    <li><strong>RL on verifiable rewards</strong> for reasoning models (§6.7, §8.1): when correctness can be checked automatically (maths, code), the reward needs no human at all.</li>
+    <li><strong>Hallucination.</strong> The model was trained to produce <em>plausible</em> continuations, and a confident, fluent, wrong answer is often plausible. Post-training reduces this and retrieval (§8.1) helps, but it's a direct consequence of the generative objective. It's the text version of the "average" vs "sample" issue from §6.1.</li>
+  </ul>
+</div>
+
+<!-- ===================================================== 7.2 -->
+<h2 id="image">7.2 Image generation</h2>
+<p>Many deep methods have been developed to model and sample from high-dimensional densities. A powerful approach for images works by <strong>inverting a diffusion process</strong>. Such a generative model is called, somewhat incorrectly, a <strong>diffusion model</strong>.</p>
+<p>The principle is to define, analytically, a process that gradually <strong>degrades</strong> any sample, turning the complex and unknown density of the data into a simple, well-known density such as a normal distribution. A deep architecture is then trained to <strong>invert</strong> this degradation (Ho et al., 2020).</p>
+<p>Given a fixed \(T\), the diffusion process defines a probability distribution over series of \(T+1\) images: sample \(x_0\) uniformly from the dataset, then sample \(x_{t+1}\sim p(x_{t+1}\mid x_t)\) for \(t = 0,\dots,T-1\), where the conditional distribution \(p\) is defined analytically so that it gradually <strong>erases the structure</strong> in \(x_0\). The degradation must be strong enough that \(p(x_T)\) has a known form that can be sampled.</p>
+<p>For example, Ho et al. normalize the data to mean 0 and variance 1, and their diffusion process adds a bit of white noise at each step and re-normalizes the variance to 1. This shrinks the influence of \(x_0\) exponentially, and \(x_t\)'s density quickly becomes approximately normal.</p>
+
+<div class="demo" data-demo="diffuse-image">
+  <canvas aria-label="An image at increasing noise levels of the forward diffusion process"></canvas>
+  <div class="controls">
+    <label><span>Pick your own noise level t</span><input type="range" data-k="t" min="0" max="1" step="0.01" value="0.5"></label>
+  </div>
+  <p class="hint">The <strong>forward process</strong> needs no learning: \(x_t = \sqrt{\bar\alpha_t}\,x_0 + \sqrt{1-\bar\alpha_t}\,\varepsilon\) with Gaussian noise \(\varepsilon\), here using the common cosine schedule for \(\bar\alpha_t\). At t = 1 the image is pure noise. Every image ends up there, so pure noise is a common starting point from which <em>any</em> image could be recovered. Notice that coarse structure (sky above, grass below) survives much longer than fine detail (windows, the tree's trunk). That's why generation, running backwards, builds the <strong>layout first and details last</strong>.</p>
+</div>
+
+<p>The denoiser \(f\) is a deep architecture that should model, and allow sampling from, the reverse step: \(f(x_{t-1},x_t,t;w)\simeq p(x_{t-1}\mid x_t)\). A variational bound shows that if this one-step reverse process is accurate enough, then sampling \(x_T\sim p(x_T)\) and denoising \(T\) times with \(f\) gives an \(x_0\) that follows \(p(x_0)\), the data distribution.</p>
+<p>\(f\) can be trained by generating many sequences \(x_0^{(n)},\dots,x_T^{(n)}\), picking a \(t_n\) in each, and maximizing</p>
+$$\sum_n \log f\big(x^{(n)}_{t_n-1},\,x^{(n)}_{t_n},\,t_n;\,w\big).$$
+<p>With their diffusion process, Ho et al. use a denoising step of the form</p>
+$$x_{t-1}\mid x_t \sim \mathcal{N}\big(x_t + f(x_t,t;w);\;\sigma_t\big),$$
+<p>where \(\sigma_t\) is defined analytically.</p>
+
+<div class="box added">
+  <span class="label">Beyond the book · the training loss is just denoising</span>
+  <p>In practice that likelihood simplifies (Ho et al., 2020) to a remarkably plain objective. Take a training image \(x_0\), a random \(t\) and random noise \(\varepsilon\), form \(x_t\), and train the network to <strong>predict the noise</strong> with MSE:</p>
+  $$\mathscr{L}(w) = \mathbb{E}_{x_0,t,\varepsilon}\big\|\varepsilon - \varepsilon_w(x_t,t)\big\|^2.$$
+  <p>Predicting the noise is equivalent to predicting the clean image, since \(x_0 = (x_t - \sqrt{1-\bar\alpha_t}\,\varepsilon)/\sqrt{\bar\alpha_t}\). So the network learns exactly the MSE denoiser of §6.1, \(\mathbb{E}[x_0\mid x_t]\), blurry average and all, at every noise level. Generation avoids the blur by never trusting a single denoising: it takes a small step toward the denoised guess, adds back the right amount of fresh noise, and asks again at a slightly lower noise level. Many slightly blurry guesses, chained, give one sharp sample.</p>
+</div>
+
+<p>In practice such a model first <strong>hallucinates structure by pure luck</strong> in the random noise, then gradually builds more elements out of the noise by reinforcing the most likely continuation of the image so far.</p>
+
+<div class="demo" data-demo="diffuse-2d">
+  <canvas aria-label="2D diffusion: samples moving from Gaussian noise onto the data distribution"></canvas>
+  <div class="readout">
+    <span>Time t = <b data-out="t">–</b></span>
+    <span>Signal remaining √ᾱ = <b data-out="sig">–</b></span>
+  </div>
+  <div class="controls">
+    <label><span>Training data</span>
+      <select data-k="data">
+        <option value="moons">Two moons</option>
+        <option value="spiral">Spiral</option>
+        <option value="ring">Ring of 8 clusters</option>
+      </select></label>
+    <label><span>Denoising steps = <b data-out="steps"></b></span><input type="range" data-k="steps" min="3" max="150" step="1" value="40"></label>
+    <label><span>Sampler</span>
+      <select data-k="sampler">
+        <option value="ddim">Deterministic (DDIM)</option>
+        <option value="ddpm">Stochastic (DDPM, adds noise each step)</option>
+      </select></label>
+    <label><span>Condition on</span>
+      <select data-k="cls">
+        <option value="-1">Nothing (whole distribution)</option>
+        <option value="0">Class A (blue)</option>
+        <option value="1">Class B (orange)</option>
+      </select></label>
+    <label><span>Guidance scale w = <b data-out="w"></b> (when conditioned)</span><input type="range" data-k="w" min="0" max="6" step="0.5" value="0"></label>
+    <label style="flex-direction:row;align-items:center;gap:.4rem"><input type="checkbox" data-k="trails" checked> show trajectories</label>
+  </div>
+  <div class="buttons">
+    <button data-action="gen">▶ Generate: noise → data</button>
+    <button data-action="fwd">Diffuse: data → noise</button>
+  </div>
+  <p class="hint">Each red dot is one sample, a 2D "image". <strong>Generate</strong> starts 350 points of pure Gaussian noise and runs the reverse process. Watch the coarse shape appear first, then points settle onto the fine structure. <strong>Diffuse</strong> shows the forward process for comparison. The denoiser here is the <em>exact</em> MSE-optimal one for this dataset (a weighted average of training points, computable because the data is 2D and small). A real model trains a network to approximate this function. Try very few steps (3–5) to see quality drop, which is why fast samplers are an active research area. Then condition on a class and raise the <strong>guidance</strong>: samples crowd into the most typical, least ambiguous part of that class. That's the quality-versus-diversity trade-off behind image generators' "guidance scale" setting.</p>
+</div>
+
+<div class="box added">
+  <span class="label">Beyond the book · the memorization catch</span>
+  <p>The exact denoiser in the demo has a flaw: as noise goes to zero, it pulls every sample onto the nearest <em>training point</em>. It can only reproduce its data. Real diffusion models generalize, producing images that aren't in the training set, precisely because their networks <em>can't</em> learn this exact function and instead learn a smoother approximation shaped by their inductive biases. That's not perfect. Researchers have extracted near-copies of some heavily duplicated training images from Stable Diffusion (Carlini et al., 2023), which has implications for privacy and copyright.</p>
+</div>
+
+<p>The approach extends to <strong>text-conditioned</strong> synthesis, generating images that match a description. For example, Nichol et al. (2021) add a bias to the mean of the denoising step in the direction that increases the <strong>CLIP matching score</strong> (§6.6) between the image being produced and the text description.</p>
+
+<div class="box modern">
+  <span class="label">In today's systems · how a modern text-to-image model fits together</span>
+  <ul>
+    <li><strong>Text encoder.</strong> The prompt is turned into a sequence of vectors by a CLIP text encoder (§6.6), a T5-style language model, or both.</li>
+    <li><strong>Cross-attention.</strong> Instead of only nudging with a CLIP score, the denoiser reads the text vectors directly through cross-attention layers (§4.8, §5.3) at every step: image positions are queries, text tokens are keys and values.</li>
+    <li><strong>Classifier-free guidance.</strong> The same network is trained both with and without the text (by sometimes dropping it). At sampling time it computes both predictions and extrapolates: \(\hat\varepsilon = \varepsilon_{\text{uncond}} + w\,(\varepsilon_{\text{cond}} - \varepsilon_{\text{uncond}})\). That's the guidance slider in the demo above, and the "CFG scale" in image generator interfaces.</li>
+    <li><strong>Latent diffusion.</strong> Diffusing full-resolution pixels is expensive. Stable Diffusion first compresses a 512×512×3 image into a 64×64×4 <em>latent</em> with an autoencoder (48× fewer numbers), runs diffusion there, and decodes at the end (Rombach et al., 2022).</li>
+    <li><strong>Backbone.</strong> First a convolutional U-Net (§4.7), increasingly a <strong>diffusion transformer</strong> (DiT) operating on latent patches (§5.3).</li>
+    <li><strong>Fewer steps.</strong> Flow matching or "rectified flow" (Stable Diffusion 3, FLUX) learns straighter paths from noise to data, and distillation methods (consistency models, SDXL Turbo) generate in 1–4 steps instead of 50.</li>
+    <li><strong>Video</strong> models such as Sora apply the same recipe to patches that span space <em>and</em> time.</li>
+    <li>Diffusion isn't the only option. Some multimodal LLMs generate images as sequences of discrete image tokens, autoregressively, exactly like text (for example Meta's Chameleon). This brings image generation back into the same next-token framework as §7.1.</li>
+  </ul>
+</div>
+
+<!-- ===================================================== wrap-up -->
+<h2 id="takeaways">Key takeaways</h2>
+<ul>
+  <li>Synthesis means sampling from a learned distribution rather than predicting its average. Both main methods chain many small, easy steps.</li>
+  <li>LLMs generate text token by token. The decoding strategy (temperature, top-k, top-p) shapes the output without changing the model. Next-token prediction at scale forces broad knowledge and gives rise to in-context learning.</li>
+  <li>Raw LLMs continue documents. Supervised fine-tuning and preference optimization (RLHF, DPO) turn them into assistants, and a chat is literally a formatted document being continued.</li>
+  <li>Diffusion models learn to reverse a fixed noising process. Training is plain MSE denoising at random noise levels, and generation is iterated denoising with re-injected noise, building coarse structure before details.</li>
+  <li>Text-to-image systems combine a text encoder, cross-attention, classifier-free guidance and latent-space diffusion. Guidance trades diversity for fidelity.</li>
+</ul>
+
+<h2 id="check">Check yourself</h2>
+<div class="quiz">
+  <details>
+    <summary>1. You set temperature to 0 (greedy) for a creative-writing app and users complain the stories are repetitive. Why, and what would you change?</summary>
+    <p>Greedy decoding always picks the single most likely token. Once a phrase becomes likely given its own previous occurrence, it repeats, and the output follows the blandest path. Use a moderate temperature (about 0.7–1.0) with nucleus sampling (top-p about 0.9), so the model samples among plausible options without drifting into very unlikely tokens.</p>
+  </details>
+  <details>
+    <summary>2. In the n-gram demo, why does a longer context make the text more fluent but also more plagiarized, and why doesn't a real LLM have the same problem to the same degree?</summary>
+    <p>With a long context, almost every context in a text of under 2,000 characters occurs once, so its "distribution" is just the single character that followed it, and generation retraces the training text. A count-based model can't say anything about contexts it hasn't seen. A neural LLM maps contexts to learned representations where similar contexts get similar predictions, so it can continue unseen contexts sensibly. Trillions of training tokens also make exact repeats of long contexts rare. (LLMs do still memorize text that's heavily duplicated in their training data.)</p>
+  </details>
+  <details>
+    <summary>3. What does a pre-trained LLM, with no fine-tuning, typically do when asked "What is the capital of Japan?"</summary>
+    <p>It continues the document in whatever way is most plausible for web text. It might answer, but it might equally produce a list of more quiz questions, multiple-choice options, or a forum-style reply. Fine-tuning on assistant-formatted conversations (and preference tuning) makes "a direct, helpful answer" the most likely continuation.</p>
+  </details>
+  <details>
+    <summary>4. Why does a diffusion model's training loss end up being an MSE, given the conclusion of §6.1 that MSE gives blurry outputs?</summary>
+    <p>Because a single denoising step <em>should</em> estimate the average: the network learns \(\mathbb{E}[x_0\mid x_t]\) (equivalently the expected noise) at each noise level. The blur never reaches the final image because sampling doesn't output that estimate directly. It moves a small step toward it, adds fresh noise, and re-estimates at a lower noise level. As noise decreases, the posterior narrows and the estimates become sharp.</p>
+  </details>
+  <details>
+    <summary>5. What happens if you set a text-to-image generator's guidance (CFG) scale very high?</summary>
+    <p>Images match the prompt more literally and look more "typical", but diversity drops, and at extreme values colours oversaturate and artifacts appear, because the extrapolation \(w(\varepsilon_{\text{cond}}-\varepsilon_{\text{uncond}})\) overshoots the data distribution. In the 2D demo, high guidance packs samples into a narrow, extreme region of the class.</p>
+  </details>
+</div>
+
+<nav class="chapter-nav">
+  <a class="prev" href="06-prediction.html"><small>← Previous</small>6 · Prediction</a>
+  <span class="placeholder"></span>
+</nav>
+</main>
+
+<footer>
+  Adapted from <a href="https://fleuret.org/public/lbdl.pdf"><em>The Little Book of Deep Learning</em></a> by François Fleuret (v1.3), licensed under
+  <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>. This adaptation rewords, reorganizes and adds material, and is shared under the same license. Additions are marked and are not the original author's.
+</footer>
+</body>
+</html>
