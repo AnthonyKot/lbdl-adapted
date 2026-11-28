@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>5 · Architectures — The Little Book of Deep Learning (adapted)</title>
+<script>try{var t=localStorage.getItem("lbdl-theme");if(t)document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+<link rel="stylesheet" href="../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/style.css">
+<script defer src="../assets/vendor/katex/katex.min.js"></script>
+<script defer src="../assets/vendor/katex/contrib/auto-render.min.js"></script>
+<script defer src="../assets/book.js"></script>
+<script defer src="../assets/demos/common.js"></script>
+<script defer src="../assets/demos/mlp-hinges.js"></script>
+<script defer src="../assets/demos/transformer-explorer.js"></script>
+<script defer src="../assets/demos/vit-patches.js"></script>
+</head>
+<body>
+
+<header class="topbar">
+  <a class="title" href="../index.html">Little Book of Deep Learning</a>
+  <span>Ch. 5</span>
+  <span class="spacer"></span>
+  <button class="theme-toggle" type="button">Theme</button>
+  <div class="progress"></div>
+</header>
+
+<main>
+<p class="kicker">Part II · Deep Models · Chapter 5</p>
+<h1>Architectures</h1>
+<p class="lede">How the components of Chapter 4 are assembled into the networks that matter: the multi-layer perceptron, convolutional networks up to ResNet-50, and the transformer family (GPT, which all modern LLMs descend from, and the Vision Transformer).</p>
+
+<div class="legend-note">
+  <span class="chip added">Beyond the book</span> added or expanded material ·
+  <span class="chip modern">In today's systems</span> links to current models ·
+  <span class="chip intuition">Intuition</span> mental models
+  <br>Sections: <a href="#mlp">5.1 Multi-layer perceptrons</a> · <a href="#convnets">5.2 Convolutional networks</a> · <a href="#attention-models">5.3 Attention models</a>
+</div>
+
+<p>For each application domain, the field has developed several architectures that balance ease of training, prediction accuracy, memory footprint, computational cost and scalability.</p>
+
+<!-- ===================================================== 5.1 -->
+<h2 id="mlp">5.1 Multi-layer perceptrons</h2>
+<p>The simplest deep architecture is the <strong>multi-layer perceptron</strong> (MLP): a sequence of fully connected layers separated by activation functions. For example, an input of size 50 might go through fully connected layers of output size 25, 10 and 2, with ReLUs after the first two. For historical reasons, the number of <em>hidden layers</em> counts the linear layers excluding the last one, so that example has two.</p>
+<p>A key theoretical result is the <strong>universal approximation theorem</strong> (Cybenko, 1989): if the activation \(\sigma\) is continuous and not a polynomial, then any continuous function \(f\) on a compact domain (bounded and including its boundary) can be approximated arbitrarily well, uniformly, by a model of the form \(l_2\circ\sigma\circ l_1\), where \(l_1, l_2\) are affine. That's an MLP with one hidden layer, so it can approximate anything of practical interest, <strong>provided the hidden layer can be made arbitrarily wide</strong>.</p>
+
+<div class="demo" data-demo="mlp-hinges">
+  <canvas aria-label="A ReLU MLP approximating a function as a sum of hinges"></canvas>
+  <div class="readout">
+    <span>Parameters <b data-out="params"></b></span>
+    <span>Worst-case error <b data-out="err" style="color:#d1495b"></b></span>
+  </div>
+  <div class="controls">
+    <label><span>Hidden units (width) = <b data-out="n"></b></span><input type="range" data-k="n" min="1" max="60" step="1" value="6"></label>
+    <label><span>Target function</span>
+      <select data-k="target">
+        <option value="wave">Smooth wave</option>
+        <option value="bump">Narrow bump</option>
+        <option value="step">Step</option>
+        <option value="wiggle">Increasingly wiggly</option>
+      </select></label>
+    <label style="flex-direction:row;align-items:center;gap:.4rem"><input type="checkbox" data-k="show" checked> show individual hinges</label>
+  </div>
+  <p class="hint">A one-hidden-layer ReLU network on a 1D input computes \(\sum_k a_k\,\operatorname{relu}(x - b_k)\) plus a linear term: a sum of "hinges", each flat and then rising from its knot \(b_k\) (thin blue lines). Together they form a <strong>piecewise-linear</strong> curve (red) that can follow any continuous target (dashed) if you add enough hinges. That's the universal approximation theorem made visible. Here the knots are evenly spaced and only the output weights are fitted, which is the textbook construction, not gradient descent. Try "Increasingly wiggly": the right half needs far more hinges than the left. And this is one dimension. In \(n\) dimensions, a grid of knots needs about \(k^n\) units.</p>
+</div>
+
+<div class="box added">
+  <span class="label">Beyond the book · why "universal" doesn't make one hidden layer enough</span>
+  <p>The theorem says an approximation <em>exists</em>, but not that it's small or that gradient descent will find it. For general functions of \(n\) inputs, the required width can grow <strong>exponentially in \(n\)</strong>, the curse of dimensionality. Depth is the way out: as §3.5 showed, deep networks can represent many functions with exponentially fewer units by reusing intermediate features. So the theorem is about expressiveness. The practical case for depth is efficiency.</p>
+</div>
+
+<p>Despite their simplicity, MLPs remain an important tool when the signal's dimension isn't too large.</p>
+
+<div class="box modern">
+  <span class="label">In today's systems · MLPs are everywhere, just inside other things</span>
+  <p>Every transformer block contains an MLP, the "feed-forward" block below, and as Chapter 4 noted it holds about two-thirds of an LLM's weights. Standalone MLPs are used for tabular data, for the small heads that turn a backbone's features into predictions, and in <strong>neural fields</strong> such as NeRF, where a small MLP maps a 3D coordinate (plus viewing direction) to colour and density, effectively storing a whole 3D scene in its weights.</p>
+</div>
+
+<!-- ===================================================== 5.2 -->
+<h2 id="convnets">5.2 Convolutional networks</h2>
+<p>The standard architecture for images is the <strong>convolutional network</strong> (convnet). It combines many convolutional layers, either to shrink the signal before fully connected layers process it, or to produce a large 2D output.</p>
+
+<h3>LeNet-like</h3>
+<p>The original <strong>LeNet</strong> model for image classification (LeCun et al., 1998) combines a series of 2D convolutions and max-pooling layers that act as a <strong>feature extractor</strong>, followed by fully connected layers that act as an MLP and do the actual <strong>classification</strong>. Here's a small LeNet-like network for 28×28 handwritten digits, after the book's Fig. 5.2:</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Layer</th><th>Hyperparameters</th><th>Output shape</th></tr>
+  <tr><td>input</td><td></td><td>1&nbsp;×&nbsp;28&nbsp;×&nbsp;28</td></tr>
+  <tr><td>conv-2d</td><td>32 filters, k = 5</td><td>32&nbsp;×&nbsp;24&nbsp;×&nbsp;24</td></tr>
+  <tr><td>max-pool, relu</td><td>k = 3</td><td>32&nbsp;×&nbsp;8&nbsp;×&nbsp;8</td></tr>
+  <tr><td>conv-2d</td><td>64 filters, k = 5</td><td>64&nbsp;×&nbsp;4&nbsp;×&nbsp;4</td></tr>
+  <tr><td>max-pool, relu</td><td>k = 2</td><td>64&nbsp;×&nbsp;2&nbsp;×&nbsp;2</td></tr>
+  <tr><td>reshape</td><td></td><td>256</td></tr>
+  <tr><td>fully-conn, relu</td><td></td><td>200</td></tr>
+  <tr><td>fully-conn</td><td></td><td>10 logits, one per digit</td></tr>
+</table>
+</div>
+<p>The convolutional half reduces the 784 input pixels to a 256-dimensional feature vector. The second half is a one-hidden-layer perceptron that maps those features to 10 class scores. This blueprint was reused by many models that are essentially larger versions, such as <strong>AlexNet</strong> (Krizhevsky et al., 2012, 60 million parameters, the 2012 breakthrough from the foreword) and the <strong>VGG</strong> family (Simonyan &amp; Zisserman, 2014, up to 138 million).</p>
+
+<h3>Residual networks</h3>
+<p>Convnets in the LeNet mould don't extend easily to great depths: they suffer from vanishing gradients. <strong>Residual networks</strong> (ResNets, He et al., 2015) address this directly with residual connections (§4.7), which allow hundreds of layers. They became the standard architecture in computer vision and come in several depths. Here's ResNet-50, the classic version for classification.</p>
+<p>It's built from <strong>residual blocks</strong>, each combining convolutional, batch-norm and ReLU layers wrapped in a residual connection. High performance on real images needs a signal with <strong>many channels</strong>, for a rich representation. But a convolution's parameter count and cost are <strong>quadratic</strong> in the number of channels. ResNet-50's block works around this with a <strong>bottleneck</strong>:</p>
+<ol>
+  <li>a 1×1 convolution reduces the channels, say from 4C to C;</li>
+  <li>a 3×3 convolution does the spatial work on the reduced channels;</li>
+  <li>a 1×1 convolution expands back to 4C;</li>
+</ol>
+<p>each followed by batch norm, with ReLUs in between, and the input added back at the end.</p>
+
+<div class="box">
+  <span class="label">Intuition · what the bottleneck buys</span>
+  <p>A plain 3×3 convolution on 256 channels has \(256\times256\times9 \approx 590\)K weights. The bottleneck (256→64 with 1×1, 64→64 with 3×3, 64→256 with 1×1) has \(16\text{K} + 37\text{K} + 16\text{K} \approx 70\)K, about 8× fewer, while the block's input and output keep all 256 channels. The 1×1 convolutions are cheap "channel mixers" that work at every position independently, like a per-pixel MLP.</p>
+</div>
+
+<p>To end with classification logits, the network <strong>reduces spatial size in stages</strong>. Each section starts with a <strong>downscaling residual block</strong>, which halves height and width and doubles the channel count, followed by ordinary residual blocks. The downscaling block's residual connection must change the tensor's shape, which it does with a 1×1 convolution of stride 2.</p>
+
+<div class="table-wrap">
+<table>
+  <tr><th>Stage</th><th>What happens</th><th>Output shape</th><th>Parameters</th></tr>
+  <tr><td>input</td><td>RGB image</td><td>3&nbsp;×&nbsp;224&nbsp;×&nbsp;224</td><td></td></tr>
+  <tr><td>stem</td><td>conv 7×7, stride 2 → BN → ReLU → max-pool 3×3, stride 2</td><td>64&nbsp;×&nbsp;56&nbsp;×&nbsp;56</td><td>9.5 K</td></tr>
+  <tr><td>section&nbsp;1</td><td>3 bottleneck blocks (no downscaling, channels ×4)</td><td>256&nbsp;×&nbsp;56&nbsp;×&nbsp;56</td><td>0.22 M</td></tr>
+  <tr><td>section&nbsp;2</td><td>4 blocks, first downscales</td><td>512&nbsp;×&nbsp;28&nbsp;×&nbsp;28</td><td>1.22 M</td></tr>
+  <tr><td>section&nbsp;3</td><td>6 blocks, first downscales</td><td>1024&nbsp;×&nbsp;14&nbsp;×&nbsp;14</td><td>7.10 M</td></tr>
+  <tr><td>section&nbsp;4</td><td>3 blocks, first downscales</td><td>2048&nbsp;×&nbsp;7&nbsp;×&nbsp;7</td><td>14.96 M</td></tr>
+  <tr><td>head</td><td>average-pool 7×7 → fully connected</td><td>1000 logits</td><td>2.05 M</td></tr>
+  <tr><td><b>total</b></td><td>16 bottleneck blocks × 3 convs + stem + head = 50 weight layers</td><td></td><td><b>25.6 M</b></td></tr>
+</table>
+</div>
+<p style="font-family:var(--sans);font-size:.85rem;color:var(--fg-muted);margin-top:-.8rem">After Fig. 5.5. I computed the parameter counts from the architecture. They add up to the published 25.6 M.</p>
+
+<p>Surprisingly, the first section doesn't downscale. It only multiplies the channel count by 4. The last block outputs a \(2048\times7\times7\) tensor, which a 7×7 average pool turns into a 2048-dimensional vector, and a final fully connected layer maps that to logits for 1,000 classes.</p>
+
+<div class="box added">
+  <span class="label">Beyond the book · read the table's shape, not just its numbers</span>
+  <p>Two patterns are typical of convnets. First, <strong>spatial size shrinks while channels grow</strong>: from 224×224×3 to 7×7×2048. The network trades "where" for "what", ending with a coarse grid of very rich descriptors. Second, <strong>parameters concentrate in the deep, narrow-resolution layers</strong> (section 4 holds 59% of them), while <strong>computation concentrates early</strong>, where each filter runs at many more positions. ResNet-50 needs about 4 billion multiply-adds per 224×224 image.</p>
+</div>
+
+<div class="box modern">
+  <span class="label">In today's systems · ResNet's descendants</span>
+  <p>ResNets remain common backbones for detection, segmentation and embedded vision. <strong>ConvNeXt</strong> (2022) showed that a ResNet "modernized" with transformer-era choices (bigger kernels, LayerNorm, GELU, fewer activations, inverted bottlenecks) matches Vision Transformers at similar cost. The architecture race in vision is closer than "transformers won" suggests. The data and training recipe often matter more than the backbone.</p>
+</div>
+
+<!-- ===================================================== 5.3 -->
+<h2 id="attention-models">5.3 Attention models</h2>
+<p>As §4.8 explained, many applications, especially in language, benefit greatly from attention. The architecture of choice for such tasks, central to recent progress in deep learning, is the <strong>transformer</strong> (Vaswani et al., 2017).</p>
+
+<h3>Transformer</h3>
+<p>The original transformer was designed for sequence-to-sequence <strong>translation</strong>. It combines an <strong>encoder</strong>, which processes the input sequence into a refined representation, with an autoregressive <strong>decoder</strong>, which generates each output token given the encoder's representation and the output tokens produced so far. Like the residual convnets, both are stacks of blocks built with residual connections:</p>
+<ul>
+  <li>The <strong>feed-forward block</strong>: a one-hidden-layer MLP preceded by layer normalization. It updates the representation at each position <em>separately</em>.</li>
+  <li>The <strong>self-attention block</strong>: multi-head attention (§4.8), preceded by layer normalization, which <em>recombines information globally</em> so any position can collect information from any other. A mask makes it causal.</li>
+  <li>The <strong>cross-attention block</strong>: the same, but with queries from one sequence and keys and values from another.</li>
+</ul>
+
+<figure>
+<svg viewBox="0 0 560 330" width="100%" role="img" aria-label="Pre-norm transformer block: residual stream with attention and MLP sub-blocks">
+  <style>.tb-b{fill:var(--bg-soft);stroke:var(--rule)}.tb-a{fill:var(--accent-soft);stroke:var(--accent)}.tb-m{fill:rgba(209,73,91,.14);stroke:#d1495b}.tb-t{font:12px var(--sans);fill:var(--fg)}.tb-s{font:11px var(--sans);fill:var(--fg-muted)}.tb-l{stroke:var(--fg);stroke-width:1.6;fill:none}.tb-r{stroke:var(--fg-muted);stroke-width:1.2;fill:none}</style>
+  <defs><marker id="tbar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0L10,5L0,10z" fill="var(--fg)"/></marker></defs>
+  <!-- residual stream -->
+  <path class="tb-l" d="M150 318 V20" marker-end="url(#tbar)"/>
+  <text class="tb-s" x="140" y="315" text-anchor="end">x (T × d)</text>
+  <text class="tb-s" x="140" y="30" text-anchor="end">to next block</text>
+  <text class="tb-s" x="138" y="175" transform="rotate(-90 138 175)" text-anchor="middle">residual stream</text>
+  <!-- attention sub-block -->
+  <path class="tb-r" d="M150 285 H230"/>
+  <rect class="tb-b" x="230" y="272" width="110" height="26" rx="5"/><text class="tb-t" x="285" y="289" text-anchor="middle">norm</text>
+  <path class="tb-r" d="M285 272 V256"/>
+  <rect class="tb-a" x="220" y="210" width="130" height="46" rx="6"/><text class="tb-t" x="285" y="230" text-anchor="middle">causal multi-head</text><text class="tb-t" x="285" y="246" text-anchor="middle">self-attention</text>
+  <path class="tb-r" d="M285 210 V196 H165"/>
+  <circle class="tb-b" cx="150" cy="196" r="10"/><text class="tb-t" x="150" y="200" text-anchor="middle">+</text>
+  <text class="tb-s" x="365" y="236">mixes information</text><text class="tb-s" x="365" y="250">across positions</text>
+  <!-- mlp sub-block -->
+  <path class="tb-r" d="M150 165 H230"/>
+  <rect class="tb-b" x="230" y="152" width="110" height="26" rx="5"/><text class="tb-t" x="285" y="169" text-anchor="middle">norm</text>
+  <path class="tb-r" d="M285 152 V136"/>
+  <rect class="tb-m" x="220" y="90" width="130" height="46" rx="6"/><text class="tb-t" x="285" y="110" text-anchor="middle">MLP</text><text class="tb-t" x="285" y="126" text-anchor="middle">d → 4d → d</text>
+  <path class="tb-r" d="M285 90 V76 H165"/>
+  <circle class="tb-b" cx="150" cy="76" r="10"/><text class="tb-t" x="150" y="80" text-anchor="middle">+</text>
+  <text class="tb-s" x="365" y="116">processes each position</text><text class="tb-s" x="365" y="130">separately</text>
+  <rect x="200" y="62" width="300" height="250" rx="10" fill="none" stroke="var(--fg-muted)" stroke-dasharray="5 4"/>
+  <text class="tb-s" x="495" y="80" text-anchor="end">× N blocks</text>
+</svg>
+<figcaption>One GPT-style block, after Fig. 5.6 and Fig. 5.8, with normalization at the start of each sub-block ("pre-norm", Radford et al., 2018). Each sub-block reads from the residual stream and adds its result back. Attention moves information <em>between</em> tokens. The MLP transforms each token on its own.</figcaption>
+</figure>
+
+<p>The <strong>encoder</strong> maps input tokens \(X_1,\dots,X_T\) to vectors with an embedding layer (§4.9), adds a positional encoding (§4.10), and processes the result through several self-attention and feed-forward blocks into a refined representation \(Z_1,\dots,Z_T\). The <strong>decoder</strong> takes the output tokens produced so far, \(Y_1,\dots,Y_{S-1}\), embeds them and adds positions in the same way, then alternates causal self-attention, cross-attention and feed-forward blocks to produce logits for the next tokens. Its cross-attention takes keys and values from the encoder's \(Z_1,\dots,Z_T\). That's how the output depends on the input sentence. Because everything is causal, the model trains by minimizing the cross-entropy summed over the whole sequence (§3.2).</p>
+
+<h3>Generative Pre-trained Transformer</h3>
+<p>The <strong>GPT</strong> (Radford et al., 2018, 2019) is a purely autoregressive model: a stack of causal self-attention and feed-forward blocks, in effect a causal version of the original encoder, with no cross-attention and no separate encoder. It takes \(0, X_1,\dots,X_{T-1}\) (a start token followed by the sequence) and predicts \(\hat P(X_1),\dots,\hat P(X_T\mid X_{t&lt;T})\). This class of models <strong>scales extremely well</strong>, up to hundreds of billions of parameters (Brown et al., 2020). Chapter 7 returns to its use for text generation.</p>
+
+<div class="demo" data-demo="transformer-explorer">
+  <div class="controls">
+    <label><span>Model</span>
+      <select data-k="model">
+        <option value="gpt2">GPT-2 small (2019)</option>
+        <option value="gpt3">GPT-3 175B (2020)</option>
+        <option value="llama8" selected>Llama 3 8B (2024)</option>
+        <option value="llama70">Llama 3 70B (2024)</option>
+        <option value="mixtral">Mixtral 8×7B (2023, mixture of experts)</option>
+      </select></label>
+    <label><span>Context length T = <b data-out="T"></b> tokens</span><input type="range" data-k="T" min="7" max="13" step="1" value="12"></label>
+  </div>
+  <div class="tx-bar" aria-label="Parameter share by component"></div>
+  <div class="tx-legend"></div>
+  <div class="tx-facts"></div>
+  <div class="table-wrap"><table class="tx-shapes"></table></div>
+  <p class="hint">These are the models' published configurations, and the parameter totals computed from them match the official figures: 124 M, 175 B, 8.03 B, 70.6 B and 46.7 B. Things to notice: the MLP dominates everywhere. In GPT-2 small, the embedding table is almost a third of the model. The attention-score tensor (h × T × T) is the only one that grows with T², so drag T up and watch it overtake everything else. Compare the KV cache of GPT-3 (full multi-head) with Llama 3 70B (grouped-query). Compute per token is about 2 × the parameters actually used, plus an attention term that grows with T.</p>
+</div>
+
+<div class="box added">
+  <span class="label">Beyond the book · three families of transformers</span>
+  <div class="table-wrap">
+  <table>
+    <tr><th>Family</th><th>Attention</th><th>Trained to</th><th>Examples</th><th>Typical use</th></tr>
+    <tr><td><strong>Encoder-only</strong></td><td>Bidirectional self-attention: every token sees every other</td><td>Fill in masked tokens</td><td>BERT (2018), RoBERTa</td><td>Classification, search embeddings, rerankers</td></tr>
+    <tr><td><strong>Decoder-only</strong></td><td>Causal self-attention</td><td>Predict the next token</td><td>GPT series, Llama, Mistral, Qwen, DeepSeek</td><td>Text generation, chat, code</td></tr>
+    <tr><td><strong>Encoder–decoder</strong></td><td>Bidirectional encoder + causal decoder with cross-attention</td><td>Map an input sequence to an output sequence</td><td>Original Transformer, T5, Whisper</td><td>Translation, speech-to-text</td></tr>
+  </table>
+  </div>
+  <p>Decoder-only won for general-purpose models. It's the simplest of the three, every token of every document is a training example, and any task can be phrased as "continue this text". As far as is publicly known, all major chat assistants are decoder-only transformers.</p>
+</div>
+
+<div class="box modern">
+  <span class="label">In today's systems · what changed between GPT-2 and a 2024 LLM</span>
+  <p>The overall shape (embeddings → N × [attention + MLP] on a residual stream → logits) hasn't changed since 2018. The parts inside have:</p>
+  <div class="table-wrap">
+  <table>
+    <tr><th></th><th>GPT-2 (2019)</th><th>Typical 2024 LLM</th><th>Covered in</th></tr>
+    <tr><td>Normalization</td><td>LayerNorm, pre-norm</td><td>RMSNorm, pre-norm</td><td>§4.6</td></tr>
+    <tr><td>Positions</td><td>Learned absolute embeddings</td><td>RoPE (rotations of q, k)</td><td>§4.10</td></tr>
+    <tr><td>MLP activation</td><td>GELU</td><td>SwiGLU (gated)</td><td>§4.3</td></tr>
+    <tr><td>Attention</td><td>Full multi-head</td><td>Grouped-query, FlashAttention kernels</td><td>§4.8</td></tr>
+    <tr><td>Biases in linear layers</td><td>Yes</td><td>Usually none</td><td></td></tr>
+    <tr><td>Context length</td><td>1,024</td><td>8K–128K+ tokens</td><td>§4.10</td></tr>
+    <tr><td>MLP</td><td>One per block</td><td>Often a <strong>mixture of experts</strong></td><td>below</td></tr>
+  </table>
+  </div>
+  <p><strong>Mixture of experts (MoE).</strong> Each block's single MLP is replaced by many "expert" MLPs plus a small <em>router</em> that sends each token to only a few of them, top-2 of 8 in Mixtral. Total parameters (knowledge capacity) grow without growing compute per token: Mixtral has 46.7B parameters but uses about 13B per token. DeepSeek-V3 has 671B total and 37B active. MoE is the main reason recent frontier models can be both very large and affordable to run. The cost is memory: every expert must be loaded even though each token uses only a few. Pick "Mixtral" in the explorer above to see the split.</p>
+</div>
+
+<h3>Vision Transformer</h3>
+<p>Transformers have also been applied to image classification with the <strong>Vision Transformer</strong> (ViT, Dosovitskiy et al., 2020). It cuts the three-channel image into \(M\) patches of \(P\times P\) pixels and flattens each one, giving a sequence \(X_1,\dots,X_M\) of shape \(M\times 3P^2\). That sequence is multiplied by a trainable matrix \(W^E\) of shape \(3P^2\times D\) to give an \(M\times D\) sequence. One extra trainable vector \(E_0\) is placed in front, and the resulting \((M+1)\times D\) sequence \(E_0,\dots,E_M\), plus positional encodings, goes through a stack of self-attention and feed-forward blocks.</p>
+<p>The first output, \(Z_0\), corresponds to \(E_0\) and isn't tied to any part of the image. A two-hidden-layer MLP turns it into the final \(C\) logits. This kind of token, added purely for reading out a prediction, was introduced with BERT (Devlin et al., 2018) and is called a <strong>CLS token</strong>.</p>
+
+<div class="demo" data-demo="vit-patches">
+  <div class="pair">
+    <div><span>224 × 224 image split into patches (hover over one)</span><canvas class="img" aria-label="Image divided into patches"></canvas></div>
+    <div>
+      <label><span>Patch size P</span>
+        <select data-k="P">
+          <option value="56">56 × 56</option>
+          <option value="32">32 × 32</option>
+          <option value="16" selected>16 × 16 (ViT-B/16)</option>
+          <option value="14">14 × 14</option>
+          <option value="8">8 × 8</option>
+        </select></label>
+      <div class="readout" style="flex-direction:column;gap:.35rem;margin-top:.9rem">
+        <span>Patch <b data-out="P"></b> pixels</span>
+        <span>Tokens M = <b data-out="M"></b> (+1 CLS)</span>
+        <span>Each patch vector: 3P² = <b data-out="dim"></b> numbers</span>
+        <span>Attention scores per head: <b data-out="attn"></b></span>
+      </div>
+    </div>
+  </div>
+  <canvas class="seq" style="margin-top:.8rem" aria-label="The sequence of patch tokens"></canvas>
+  <p class="hint">The image becomes a sentence of patches, read row by row. Smaller patches keep more detail but give many more tokens, and attention cost grows with the <em>square</em> of the count. Halving P from 16 to 8 means 4× the tokens and about 16× the attention scores. That's why ViTs use fairly large patches. Note that nothing tells the model which patches are neighbours except the positional encodings. It has to learn image locality that a convnet gets for free (§1.3).</p>
+</div>
+
+<div class="box modern">
+  <span class="label">In today's systems · ViTs as the eyes of multimodal models</span>
+  <ul>
+    <li><strong>Multimodal LLMs</strong> (models that read images) typically run a ViT-style encoder over the image and feed the resulting patch embeddings, after a small projection, into the LLM as if they were word tokens. To the language model, an image is a few hundred extra tokens in its context.</li>
+    <li><strong>Diffusion transformers</strong> (DiT) apply the same patch-and-attend recipe to image generation and have replaced convolutional U-Nets in several recent generators, such as Stable Diffusion 3 and video models (§7.2).</li>
+    <li>The CLS token is optional: many recent ViTs simply average all output tokens instead.</li>
+  </ul>
+</div>
+
+<!-- ===================================================== wrap-up -->
+<h2 id="takeaways">Key takeaways</h2>
+<ul>
+  <li>MLPs are universal approximators in principle, but can need exponential width. Depth is what makes approximation efficient. MLPs survive as the feed-forward half of every transformer block.</li>
+  <li>Convnets trade spatial resolution for channels in stages. ResNet's residual bottleneck blocks made 50–150+ layer networks trainable and remain a strong baseline.</li>
+  <li>A transformer is a residual stream with alternating attention (mixing across tokens) and MLP (mixing within a token) blocks. Encoder, decoder and encoder–decoder variants differ mainly in masking and cross-attention.</li>
+  <li>GPT, a stack of causal blocks trained on next-token prediction, is the template for all major LLMs. Since 2019 it has gained RMSNorm, RoPE, SwiGLU, grouped-query attention and mixtures of experts, but its structure is unchanged.</li>
+  <li>The Vision Transformer treats an image as a sequence of patch tokens, which is also how images enter multimodal LLMs.</li>
+</ul>
+
+<h2 id="check">Check yourself</h2>
+<div class="quiz">
+  <details>
+    <summary>1. If one hidden layer is universal, why are practical networks deep?</summary>
+    <p>Universality says nothing about size. For many functions a shallow network needs exponentially many units in the input dimension, while a deep one reuses intermediate features and needs far fewer. Depth also matches the hierarchical structure of real data, such as edges, parts and objects.</p>
+  </details>
+  <details>
+    <summary>2. In ResNet-50, why does the shortcut of a downscaling block need a 1×1 convolution with stride 2?</summary>
+    <p>A residual connection adds input to output, so the shapes must match. A downscaling block halves height and width and changes the channel count, so the shortcut has to do the same. A strided 1×1 convolution is the cheapest learned map that changes both.</p>
+  </details>
+  <details>
+    <summary>3. In a transformer block, which sub-block moves information between tokens and which processes tokens independently? What happens if you remove attention entirely?</summary>
+    <p>Attention moves information between positions. The MLP (feed-forward block) applies the same function to each position independently. Without attention, each token's output would depend only on that token (plus its position), so no context could be used. The model would be a per-token lookup.</p>
+  </details>
+  <details>
+    <summary>4. Mixtral has 46.7B parameters but runs at roughly the speed of a 13B dense model. Why, and what doesn't it save?</summary>
+    <p>Each token passes through only 2 of the 8 expert MLPs in each block, so the computation per token, and the weights read for it, correspond to about 13B parameters. But all 46.7B must still be stored in memory, since different tokens choose different experts, so it needs the memory of a 47B model.</p>
+  </details>
+  <details>
+    <summary>5. A ViT-B/16 on a 224×224 image processes how many tokens? What happens at 448×448?</summary>
+    <p>\((224/16)^2 = 196\) patch tokens plus the CLS token, so 197. At 448×448 there are \(28^2 = 784\) patch tokens (785 with CLS): 4× the tokens and about 16× the attention scores per layer. The learned positional embeddings also have to be interpolated to the new grid.</p>
+  </details>
+</div>
+
+<nav class="chapter-nav">
+  <a class="prev" href="04-model-components.html"><small>← Previous</small>4 · Model Components</a>
+  <span class="placeholder"></span>
+</nav>
+</main>
+
+<footer>
+  Adapted from <a href="https://fleuret.org/public/lbdl.pdf"><em>The Little Book of Deep Learning</em></a> by François Fleuret (v1.3), licensed under
+  <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>. This adaptation rewords, reorganizes and adds material, and is shared under the same license. Additions are marked and are not the original author's.
+</footer>
+</body>
+</html>
