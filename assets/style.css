@@ -363,3 +363,15 @@ footer a { color: var(--fg-muted); }
 .opt-status { display: flex; flex-wrap: wrap; gap: 0.3rem 1.2rem; margin-top: 0.7rem; font-variant-numeric: tabular-nums; }
 .demo .row { display: flex; flex-wrap: wrap; gap: 0.5rem 1.2rem; align-items: center; margin-top: 0.7rem; }
 .demo .row label { flex-direction: row; align-items: center; gap: 0.35rem; }
+
+/* ---------- chapter 4 demo bits ---------- */
+.demo .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; align-items: start; }
+.demo .pair > div > span { display: block; color: var(--fg-muted); margin-bottom: 0.3rem; }
+.demo .kernel { display: grid; grid-template-columns: repeat(3, 3.6rem); gap: 4px; margin-top: 0.3rem; }
+.demo .kernel input { width: 100%; font: 0.85rem var(--mono); padding: 0.25rem; text-align: center; border: 1px solid var(--rule); border-radius: 4px; background: var(--bg); color: var(--fg); }
+.demo table.norm { margin: 0.3rem 0 0; font: 0.78rem var(--mono); }
+.demo table.norm td, .demo table.norm th { padding: 0.3rem 0.35rem; text-align: right; border-bottom: 1px solid var(--rule); }
+.demo table.norm td { cursor: default; color: var(--fg); }
+.demo table.norm td.grp { outline: 2px solid #d1495b; outline-offset: -2px; }
+.act-readout { display: flex; flex-wrap: wrap; gap: 0.3rem 1.1rem; margin-top: 0.6rem; font-variant-numeric: tabular-nums; }
+@media (max-width: 600px) { .demo .pair { grid-template-columns: 1fr; } }

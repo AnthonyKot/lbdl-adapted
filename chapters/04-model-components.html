@@ -1,0 +1,422 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>4 · Model Components — The Little Book of Deep Learning (adapted)</title>
+<script>try{var t=localStorage.getItem("lbdl-theme");if(t)document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+<link rel="stylesheet" href="../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/style.css">
+<script defer src="../assets/vendor/katex/katex.min.js"></script>
+<script defer src="../assets/vendor/katex/contrib/auto-render.min.js"></script>
+<script defer src="../assets/book.js"></script>
+<script defer src="../assets/demos/common.js"></script>
+<script defer src="../assets/demos/conv2d.js"></script>
+<script defer src="../assets/demos/receptive-field.js"></script>
+<script defer src="../assets/demos/activations.js"></script>
+<script defer src="../assets/demos/norms.js"></script>
+<script defer src="../assets/demos/attention.js"></script>
+</head>
+<body>
+
+<header class="topbar">
+  <a class="title" href="../index.html">Little Book of Deep Learning</a>
+  <span>Ch. 4</span>
+  <span class="spacer"></span>
+  <button class="theme-toggle" type="button">Theme</button>
+  <div class="progress"></div>
+</header>
+
+<main>
+<p class="kicker">Part II · Deep Models · Chapter 4</p>
+<h1>Model Components</h1>
+<p class="lede">The building blocks every architecture is assembled from: linear and convolutional layers, nonlinearities, pooling, dropout, normalization, skip connections, attention, embeddings and positional encodings. For each one: what it computes, what assumption it builds in, and what has replaced the original version in current models.</p>
+
+<div class="legend-note">
+  <span class="chip added">Beyond the book</span> added or expanded material ·
+  <span class="chip modern">In today's systems</span> links to current models ·
+  <span class="chip intuition">Intuition</span> mental models
+  <br>Sections: <a href="#layer">4.1 Layers</a> · <a href="#linear">4.2 Linear &amp; convolutional</a> · <a href="#activations">4.3 Activations</a> · <a href="#pooling">4.4 Pooling</a> · <a href="#dropout">4.5 Dropout</a> · <a href="#norm">4.6 Normalization</a> · <a href="#skip">4.7 Skip connections</a> · <a href="#attention">4.8 Attention</a> · <a href="#embedding">4.9 Embeddings</a> · <a href="#posenc">4.10 Positional encoding</a>
+</div>
+
+<p>A deep model is just a large tensor computation, which ultimately breaks down into standard operations from linear algebra and analysis. Over the years the field has built a large collection of higher-level <strong>modules</strong> with clear meanings, and complex models combining them that work well in particular domains.</p>
+<p>Experiments and theory both show that deeper architectures, meaning longer compositions of mappings, perform better. As §3.4 showed, training them is hard because of vanishing gradients, and several of the components below exist mainly to fix that.</p>
+
+<!-- ===================================================== 4.1 -->
+<h2 id="layer">4.1 The notion of layer</h2>
+<p><strong>Layers</strong> are standard compound tensor operations that have proven generic and efficient. They often have trainable parameters, and they're a convenient level of detail for designing and describing large models. The term comes from simple multi-layer networks, even though modern models can be complex graphs of such modules with several parallel pathways.</p>
+<p>The original book draws models with a consistent visual convention: layers as boxes, darker if they have trainable parameters, and a dashed frame with "×K" for a block repeated K times in series, each copy with its own parameters. This edition uses the same idea in its diagrams and tables.</p>
+
+<!-- ===================================================== 4.2 -->
+<h2 id="linear">4.2 Linear layers</h2>
+<p><strong>Linear layers</strong> dominate both computation and parameter count. They benefit from decades of research and engineering in algorithms and chip design for matrix operations. Note that "linear" in deep learning usually means <strong>affine</strong>: a linear map plus a constant bias.</p>
+
+<h3>Fully connected layers</h3>
+<p>The basic linear layer is the <strong>fully connected</strong> layer, with a trainable weight matrix \(W\) of size \(D'\times D\) and bias \(b\) of dimension \(D'\). It applies an affine map to the last axis of a tensor of any shape, treating the other axes as indexes. For input \(X\) of shape \(D_1\times\cdots\times D_K\times D\), the output \(Y\) has shape \(D_1\times\cdots\times D_K\times D'\) with</p>
+$$\forall d_1,\dots,d_K,\quad Y[d_1,\dots,d_K] = W\,X[d_1,\dots,d_K] + b.$$
+<p>An affine map might seem limited to geometric operations such as rotations, reflections and translations, but it does more. It can project to fewer dimensions or filter a signal. And since a dot product measures similarity, a matrix–vector product can be read as computing <strong>matching scores</strong> between a query (the input vector) and a set of keys (the rows of the matrix). That reading is the seed of attention, §4.8.</p>
+
+<p>As §3.3 explained, gradient descent starts from randomly initialized parameters. If that's done naively, activations and gradients can explode or vanish (§3.4). Frameworks use initialization schemes that scale the random weights by the input dimension so that activation variance stays constant from layer to layer.</p>
+
+<div class="box added">
+  <span class="label">Beyond the book · the one-line reason for initialization scaling</span>
+  <p>If the inputs \(x_j\) have unit variance and the weights are independent with variance \(\sigma^2\), each output \(\sum_{j=1}^{D} w_{ij}x_j\) has variance \(D\sigma^2\). To keep it at 1 you need \(\sigma^2 = 1/D\) (LeCun/Xavier initialization), or \(2/D\) after a ReLU, which zeroes half the signal (He initialization). Get it slightly wrong, say \(\sigma^2 = 1.1/D\), and over 100 layers the variance grows by \(1.1^{100}\approx 14{,}000\). That's exploding activations from a 10% error.</p>
+</div>
+
+<div class="box modern">
+  <span class="label">In today's systems · where an LLM's parameters live</span>
+  <p>In a transformer block of width \(d\), the attention projections hold about \(4d^2\) parameters and the MLP about \(8d^2\) (two matrices with a 4× wider hidden layer). So roughly <strong>two-thirds of an LLM's weights are in MLP linear layers</strong>, and almost all the rest are in attention's linear layers. A common reading from interpretability research is that much of the model's factual knowledge sits in those MLP matrices. Because nearly everything is matrix multiplication, low-rank adapters (LoRA, §8.3) and quantization (§8.2) apply to the whole model.</p>
+</div>
+
+<h3>Convolutional layers</h3>
+<p>A linear layer can take a tensor of any shape by flattening it into a vector, but it handles large tensors badly: parameters and operations scale with the product of input and output sizes. Mapping a 256×256 RGB image to an output of the same size would take about \(4\times10^{10}\) parameters and multiplications.</p>
+<p>Beyond the cost, most high-dimensional signals are <strong>strongly structured</strong>. Images show short-range correlations and statistics that are stationary under translation, scaling and some symmetries. A fully connected layer's inductive bias ignores all that structure.</p>
+<p>The tool that exploits these regularities is the <strong>convolutional layer</strong>. It's also affine, but it processes 1D or 2D signals <strong>locally</strong>, with the <strong>same operator everywhere</strong>.</p>
+<p>A <strong>1D convolution</strong> is defined by its kernel size \(K\), its numbers of input and output channels \(D\) and \(D'\), and the trainable parameters \(w\) of an affine map \(\phi(\cdot\,;w):\mathbb{R}^{D\times K}\to\mathbb{R}^{D'\times1}\). It takes any \(D\times T\) tensor with \(T\ge K\), applies \(\phi\) to every \(D\times K\) window, and stores the results in a \(D'\times(T-K+1)\) tensor. A <strong>2D convolution</strong> is the same with a \(K\times L\) kernel on a \(D\times H\times W\) input. Its parameters can be viewed as \(D'\) <strong>filters</strong> of size \(D\times K\times L\), plus a bias of dimension \(D'\).</p>
+<p>Such a layer is <strong>equivariant to translation</strong>: shift the input and the output shifts the same way. That's the right inductive bias for signals whose statistics don't depend on position.</p>
+<p>Convolutions have three more hyperparameters:</p>
+<ul>
+  <li><strong>Padding</strong>: how many zeros to add around the input, for example to keep the size unchanged. Default 0.</li>
+  <li><strong>Stride</strong>: the step size when sliding over the input, which shrinks the output geometrically. Default 1.</li>
+  <li><strong>Dilation</strong>: the spacing between the filter's taps. Values above 1 insert gaps, widening the filter's reach without adding parameters. Default 1.</li>
+</ul>
+<p>With stride \(S\), padding \(P\) and dilation \(\Delta\), the output length is \(T' = \lfloor (T + 2P - \Delta(K-1) - 1)/S \rfloor + 1\). Without padding or dilation this simplifies to \((T-K)/S+1\).</p>
+
+<div class="demo" data-demo="conv2d">
+  <div class="pair">
+    <div><span>Input 20 × 20 (grey ring = zero padding)</span><canvas class="in" aria-label="Input image"></canvas></div>
+    <div><span>Output <b data-out="size"></b> (orange +, blue −)</span><canvas class="out" aria-label="Convolution output"></canvas></div>
+  </div>
+  <div class="readout">
+    <span>Output size: <b data-out="formula"></b></span>
+    <span>Highlighted output value <b data-out="val"></b></span>
+  </div>
+  <div class="controls">
+    <label><span>Stride s = <b data-out="stride"></b></span><input type="range" data-k="stride" min="1" max="3" step="1" value="1"></label>
+    <label><span>Padding p = <b data-out="pad"></b></span><input type="range" data-k="pad" min="0" max="2" step="1" value="0"></label>
+    <label><span>Dilation d = <b data-out="dil"></b></span><input type="range" data-k="dil" min="1" max="3" step="1" value="1"></label>
+    <label><span>3 × 3 kernel (editable)</span>
+      <div class="kernel"><input><input><input><input><input><input><input><input><input></div></label>
+  </div>
+  <div class="buttons">
+    <button data-preset="identity">Identity</button>
+    <button data-preset="blur">Blur</button>
+    <button data-preset="edgex">Vertical edges</button>
+    <button data-preset="edgey">Horizontal edges</button>
+    <button data-preset="sharpen">Sharpen</button>
+    <button data-preset="diag">Diagonal lines</button>
+  </div>
+  <p class="hint">Hover over (or tap) an output cell. The red squares are the 9 input pixels it reads, and the blue dashed box is the area they span. The same 9 weights are used at every position. That's weight sharing, and it's why a convolution has 9 parameters per channel pair instead of 400 × 400. "Vertical edges" responds only where brightness changes left to right, and the horizontal bar disappears. Increase dilation to spread the same 9 weights over a wider area.</p>
+</div>
+
+<p>Apart from the number of channels, a convolution's output is usually smaller than its input. For one position of an activation (the vector of all its channels at that location), the part of the input it depends on is its <strong>receptive field</strong>. Each channel's \(H\times W\) slice of a \(D\times H\times W\) activation tensor is called an <strong>activation map</strong>.</p>
+
+<div class="demo" data-demo="receptive-field">
+  <canvas aria-label="Stack of 1D convolution layers with the receptive field of one top unit highlighted"></canvas>
+  <div class="readout">
+    <span>Receptive field of the top unit: <b data-out="rf"></b></span>
+    <span>Parameters: <b data-out="params"></b></span>
+  </div>
+  <div class="controls">
+    <label><span>Layers = <b data-out="layers"></b></span><input type="range" data-k="layers" min="1" max="6" step="1" value="3"></label>
+    <label><span>Kernel size K = <b data-out="kernel"></b></span><input type="range" data-k="kernel" min="2" max="5" step="1" value="3"></label>
+    <label><span>Stacking</span>
+      <select data-k="mode">
+        <option value="plain">Plain (stride 1, dilation 1)</option>
+        <option value="stride">Stride 2 at every layer</option>
+        <option value="dilate">Dilation doubling 1, 2, 4, … (WaveNet)</option>
+      </select></label>
+  </div>
+  <p class="hint">Each row is one layer, with the input at the bottom. Red marks everything the top unit depends on. With plain convolutions the receptive field grows <em>linearly</em> with depth, so seeing far needs many layers. Strides or doubling dilations make it grow <em>exponentially</em> for the same number of weights. That's how a network covers a whole image, or seconds of audio, in a few dozen layers.</p>
+</div>
+
+<p>Convolutions recombine information, usually shrinking the spatial size in exchange for more channels, which means a richer local representation. They can implement differential operators such as edge detectors, or template matching. A stack of them can be seen as a compositional, hierarchical representation (Zeiler &amp; Fergus, 2014), or as a diffusion process in which information moves by about half a kernel width per layer.</p>
+<p>The converse operation is the <strong>transposed convolution</strong>. It's also a local affine operator, but in 1D it maps each \(D\times1\) input slice to a \(D'\times K\) patch and sums the shifted patches. It <strong>enlarges</strong> the signal and can be thought of as synthesis. A series of convolutions is the usual way to map a large signal, such as an image or a sound, to a small tensor (class scores, a compressed code). Transposed convolutions go the other way, rebuilding a large signal from a compressed representation, either to check that the code kept enough information or to generate data, since modeling a density over a small code is easier (§5.2).</p>
+
+<div class="box modern">
+  <span class="label">In today's systems · where convolutions still live</span>
+  <ul>
+    <li><strong>Vision transformers start with a convolution.</strong> ViT's "patch embedding" is a 16×16 convolution with stride 16. It cuts the image into patches and linearly projects each one (§5.3).</li>
+    <li><strong>Image generators</strong> such as Stable Diffusion use convolutional encoders and decoders (VAE) and, in many versions, a convolutional U-Net denoiser (§4.7, §7.2).</li>
+    <li><strong>Audio and speech:</strong> Whisper's first layers are 1D convolutions over the spectrogram. Many speech and music generators use dilated convolutions.</li>
+    <li>Transposed convolutions are known for <strong>checkerboard artifacts</strong> when the kernel size isn't divisible by the stride. Many generators now use plain upsampling followed by a normal convolution instead.</li>
+  </ul>
+</div>
+
+<!-- ===================================================== 4.3 -->
+<h2 id="activations">4.3 Activation functions</h2>
+<p>A network built only from linear components would itself be linear, so <strong>nonlinear</strong> operations are essential. Many of them are <strong>activation functions</strong>: layers that transform each component of a tensor separately, keeping its shape.</p>
+<p>The most widely used is the <strong>Rectified Linear Unit</strong> (ReLU), which sets negative values to zero and leaves positive values unchanged:</p>
+$$\operatorname{relu}(x) = \begin{cases}0 &amp; \text{if } x&lt;0,\\ x &amp; \text{otherwise.}\end{cases}$$
+<p>Since training relies on gradients, a function that's not differentiable at 0 and flat on half the real line might look like a problem. But gradient descent mainly needs the gradient to be informative <em>on average</em>. Initialization and data normalization keep about half the activations positive at the start of training, which ensures that.</p>
+<p>Before ReLU became standard, the usual activation was the <strong>hyperbolic tangent</strong> (tanh), which saturates exponentially fast on both sides and so worsens vanishing gradients. Other popular activations follow ReLU's idea of keeping positive values and squashing negative ones. <strong>Leaky ReLU</strong> multiplies negative values by a small positive factor \(a\). <strong>GELU</strong> is defined with the Gaussian cumulative distribution function, \(\operatorname{gelu}(x) = x\,P(Z\le x)\) with \(Z\sim\mathcal{N}(0,1)\), and behaves like a smooth ReLU. Which one to use, especially among ReLU variants, is mostly decided by empirical results.</p>
+
+<div class="demo" data-demo="activations">
+  <canvas aria-label="Activation function curves"></canvas>
+  <div class="act-readout"></div>
+  <div class="row">
+    <label><input type="checkbox" data-fn="sigmoid"> Sigmoid</label>
+    <label><input type="checkbox" data-fn="tanh" checked> Tanh</label>
+    <label><input type="checkbox" data-fn="relu" checked> ReLU</label>
+    <label><input type="checkbox" data-fn="leaky"> Leaky ReLU</label>
+    <label><input type="checkbox" data-fn="gelu" checked> GELU</label>
+    <label><input type="checkbox" data-fn="silu"> SiLU / Swish</label>
+    <label style="margin-left:auto"><input type="checkbox" data-k="deriv"> <b>Show derivatives</b></label>
+  </div>
+  <p class="hint">Tick "Show derivatives" to see what backpropagation multiplies by. Tanh's and sigmoid's slopes drop toward 0 a short distance from the origin, and sigmoid's never exceeds 0.25, which is the vanishing gradient from §3.4. ReLU's slope is exactly 1 for any positive input. GELU and SiLU are smooth versions that let a little signal through for slightly negative inputs.</p>
+</div>
+
+<div class="box modern">
+  <span class="label">In today's systems · GELU, SwiGLU and dead neurons</span>
+  <p>GPT-2 and BERT use GELU. Most recent LLMs (Llama, Mistral, PaLM, Qwen) use <strong>SwiGLU</strong> in their MLPs: \(\big(\operatorname{silu}(xW_1)\odot xW_3\big)W_2\). One branch acts as a learned, input-dependent <em>gate</em> on the other. It costs a third matrix but consistently trains slightly better. Nobody has a full theory of why. As the book says, the choice is empirical. A known weakness of plain ReLU is <strong>dead neurons</strong>: a unit whose input becomes negative for every example gets zero gradient forever. Leaky ReLU, GELU and SiLU avoid this by never being completely flat.</p>
+</div>
+
+<!-- ===================================================== 4.4 -->
+<h2 id="pooling">4.4 Pooling</h2>
+<p>A classic way to shrink a signal is <strong>pooling</strong>: combine several activations into one that summarizes them. The standard version is <strong>max pooling</strong>, which works in 1D or 2D and is defined by a kernel size. It takes the maximum per channel over non-overlapping windows of that size, so the output has the same number of channels and a spatial size divided by the kernel size. Like convolution, it has padding, stride and dilation, with the stride defaulting to the kernel size. A smaller stride gives a larger output, by the same formula as in §4.2.</p>
+<p>Max can be read as a <strong>logical OR</strong>. After convolutions that compute local scores for the presence of parts, it encodes "at least one instance of this part is somewhere in this window". It discards the exact position, which makes it <strong>invariant to small deformations</strong>. The standard alternative is <strong>average pooling</strong>, which takes the mean instead. That's a linear operation, whereas max pooling isn't.</p>
+
+<div class="box modern">
+  <span class="label">In today's systems · global pooling</span>
+  <p>Modern CNNs mostly shrink their maps with stride-2 convolutions and pool only once, at the very end: <strong>global average pooling</strong> collapses each whole \(H\times W\) map into one number per channel before the classifier. Transformers do the same job by averaging token outputs or reading out a special "[CLS]" token, which is effectively attention-weighted pooling.</p>
+</div>
+
+<!-- ===================================================== 4.5 -->
+<h2 id="dropout">4.5 Dropout</h2>
+<p>Some layers exist specifically to make training easier or to improve the learned representations. A major one is <strong>dropout</strong>. It has no trainable parameters, one hyperparameter \(p\), and accepts a tensor of any shape.</p>
+<p>It's usually off at test time, when output equals input. During training, it sets each activation to zero independently with probability \(p\), and multiplies the survivors by \(\frac{1}{1-p}\) so the expected value is unchanged.</p>
+<p>The aim is to favor <strong>individually meaningful</strong> activations over group representations. A group of \(k\) activations survives intact with probability \((1-p)^k\), so representations that rely on several units together become unreliable, and training learns to avoid them. Dropout can also be seen as noise injection that makes training more robust.</p>
+<p>For images and other 2D tensors, short-range correlations make dropping single values ineffective: a zeroed activation can be inferred from its neighbors. So 2D dropout zeroes <strong>entire channels</strong> instead.</p>
+<p>Dropout is normally a training aid and switched off at inference. But it can be kept on deliberately as a source of randomness, for example to estimate confidence by running the same input several times and looking at the spread of outputs (Gal &amp; Ghahramani, 2015).</p>
+
+<div class="box modern">
+  <span class="label">In today's systems · dropout has mostly left the building</span>
+  <p>Dropout is a regularizer, a cure for overfitting. LLM pre-training sees most data only once (§3.6), so there's little overfitting to cure, and many recent LLMs (the Llama family, for example) train with dropout set to 0. It survives in fine-tuning on small datasets and in vision transformers as <strong>stochastic depth</strong> (DropPath), which drops whole residual blocks at random. That's the same idea applied to layers instead of units.</p>
+</div>
+
+<!-- ===================================================== 4.6 -->
+<h2 id="norm">4.6 Normalizing layers</h2>
+<p><strong>Normalizing layers</strong> are an important class of operators for training deep architectures. They force the empirical mean and variance of groups of activations to fixed values.</p>
+<p>The main one is <strong>batch normalization</strong>, the only standard layer that operates on a batch rather than individual samples. Its hyperparameter is \(D\), and it has trainable parameters \(\beta_1,\dots,\beta_D\) and \(\gamma_1,\dots,\gamma_D\). Given a batch \(x_1,\dots,x_B\) of dimension \(D\), it computes the empirical mean and variance of each component across the batch,</p>
+$$\hat m_d = \frac1B\sum_{b=1}^B x_{b,d},\qquad \hat v_d = \frac1B\sum_{b=1}^B (x_{b,d}-\hat m_d)^2,$$
+<p>normalizes each component, then rescales it to mean \(\beta_d\) and standard deviation \(\gamma_d\):</p>
+$$z_{b,d} = \frac{x_{b,d}-\hat m_d}{\sqrt{\hat v_d+\epsilon}},\qquad y_{b,d} = \gamma_d\, z_{b,d} + \beta_d.$$
+<p>Because it's defined over a batch, this normalization is only done during training. At test time, individual samples are transformed with \(\hat m_d\) and \(\hat v_d\) estimated by a moving average over training, which amounts to a fixed affine map per component.</p>
+<p>The original motivation was to stop a change in scale in an early layer from forcing every later layer to readjust. The real mechanism may be more complicated, but the layer makes deep models considerably easier to train. For 2D tensors, following the convolutional principle of treating all positions alike, statistics are computed per channel across all positions: for a \(B\times D\times H\times W\) tensor, normalize over \(b,h,w\) and scale and shift per \(d\).</p>
+<p>The idea generalizes to other groupings. <strong>Layer normalization</strong> computes the moments over all components of <em>each individual sample</em>, then scales and shifts each component. For a \(B\times D\) tensor it normalizes over \(d\). Because it works on samples separately, it behaves the same in training and testing.</p>
+
+<div class="demo" data-demo="norms">
+  <div class="controls">
+    <label><span>Normalization</span>
+      <select data-k="mode">
+        <option value="batch">BatchNorm (over the batch)</option>
+        <option value="layer">LayerNorm (over features)</option>
+        <option value="rms">RMSNorm (over features, no centering)</option>
+      </select></label>
+    <label><span>Batch size B = <b data-out="B"></b></span><input type="range" data-k="B" min="2" max="8" step="1" value="5"></label>
+  </div>
+  <p class="norm-desc" style="margin:.6rem 0 0"></p>
+  <div class="pair" style="margin-top:.6rem">
+    <div><span>Input activations (B samples × 6 features)</span><div class="table-wrap"><table class="norm norm-in"></table></div></div>
+    <div><span>Normalized output (before γ, β)</span><div class="table-wrap"><table class="norm norm-out"></table></div></div>
+  </div>
+  <div class="buttons"><button data-action="new">New batch</button></div>
+  <p class="hint">Hover over any cell to outline the group it's normalized with. The features have very different scales (feature 4 is in the tens, feature 3 is tiny), and each sample has its own overall scale. Try <strong>B = 2</strong> with BatchNorm: every output becomes exactly ±1, whatever the data. With tiny batches, the batch statistics are useless. That's one reason transformers use per-sample normalization.</p>
+</div>
+
+<div class="box modern">
+  <span class="label">In today's systems · LayerNorm, RMSNorm and where they go</span>
+  <ul>
+    <li><strong>Transformers use LayerNorm or RMSNorm, never BatchNorm.</strong> Sequences vary in length, generation runs at batch size 1, and statistics shared across a batch would let the processing of one sequence depend on other people's sequences.</li>
+    <li><strong>RMSNorm</strong> \(y = \gamma\odot x/\sqrt{\operatorname{mean}(x^2)+\epsilon}\) drops the mean subtraction and \(\beta\). It works as well and is cheaper. Llama, Mistral and most recent LLMs use it.</li>
+    <li><strong>Placement matters.</strong> The original transformer normalized <em>after</em> each residual addition (post-norm). GPT-2 onward normalize the <em>input</em> of each block (pre-norm), \(x + f(\operatorname{norm}(x))\), which leaves the residual path untouched and makes very deep models much more stable to train.</li>
+  </ul>
+</div>
+
+<!-- ===================================================== 4.7 -->
+<h2 id="skip">4.7 Skip connections</h2>
+<p>Another technique that eases vanishing gradients and enables very deep architectures is the <strong>skip connection</strong>. It isn't a layer but a design choice: some layers' outputs are carried <em>unchanged</em> to layers further on, bypassing the processing in between, and are concatenated with or added to the input there. <strong>Residual connections</strong> are the special case that adds the signal back, usually skipping only a few layers:</p>
+$$y = x + f(x).$$
+<p>The key property is that even if some stage kills the gradient, it still flows back through the skip connections. Residual connections in particular make models with up to several hundred layers trainable. Key models such as residual networks in vision (§5.2) and transformers in language (§5.3) are built entirely from blocks with residual connections.</p>
+<p>Skip connections also enable <strong>multi-scale</strong> reasoning in models that shrink the signal and then expand it again, by connecting layers of matching size, for example in semantic segmentation (§6.4). Residual connections may also make learning easier by turning each block's job into learning a small <strong>correction</strong> rather than a whole new representation.</p>
+
+<figure>
+<svg viewBox="0 0 560 210" width="100%" role="img" aria-label="Plain stack versus residual block versus U-Net skip connections">
+  <style>.sk-b{fill:var(--bg-soft);stroke:var(--rule)}.sk-t{font:12px var(--sans);fill:var(--fg)}.sk-m{font:11px var(--sans);fill:var(--fg-muted)}.sk-l{stroke:var(--fg-muted);stroke-width:1.3;fill:none}.sk-r{stroke:#d1495b;stroke-width:2;fill:none}</style>
+  <text class="sk-m" x="60" y="16" text-anchor="middle">plain stack</text>
+  <rect class="sk-b" x="30" y="40" width="60" height="26" rx="5"/><text class="sk-t" x="60" y="57" text-anchor="middle">f₃</text>
+  <rect class="sk-b" x="30" y="90" width="60" height="26" rx="5"/><text class="sk-t" x="60" y="107" text-anchor="middle">f₂</text>
+  <rect class="sk-b" x="30" y="140" width="60" height="26" rx="5"/><text class="sk-t" x="60" y="157" text-anchor="middle">f₁</text>
+  <path class="sk-l" d="M60 190 V166 M60 140 V116 M60 90 V66 M60 40 V24"/>
+
+  <text class="sk-m" x="250" y="16" text-anchor="middle">residual blocks: x + f(x)</text>
+  <rect class="sk-b" x="220" y="50" width="60" height="26" rx="5"/><text class="sk-t" x="250" y="67" text-anchor="middle">f₂</text>
+  <rect class="sk-b" x="220" y="130" width="60" height="26" rx="5"/><text class="sk-t" x="250" y="147" text-anchor="middle">f₁</text>
+  <circle cx="250" cy="105" r="9" class="sk-b"/><text class="sk-t" x="250" y="109" text-anchor="middle">+</text>
+  <circle cx="250" cy="30" r="9" class="sk-b"/><text class="sk-t" x="250" y="34" text-anchor="middle">+</text>
+  <path class="sk-l" d="M250 195 V156 M250 130 V114 M250 96 V76 M250 50 V39"/>
+  <path class="sk-r" d="M250 185 H300 V105 H259"/>
+  <path class="sk-r" d="M250 90 H300 V30 H259"/>
+
+  <text class="sk-m" x="450" y="16" text-anchor="middle">U-Net: skip across scales</text>
+  <rect class="sk-b" x="370" y="40" width="50" height="22" rx="5"/><rect class="sk-b" x="380" y="90" width="30" height="22" rx="5"/><rect class="sk-b" x="435" y="150" width="30" height="22" rx="5"/>
+  <rect class="sk-b" x="490" y="90" width="30" height="22" rx="5"/><rect class="sk-b" x="480" y="40" width="50" height="22" rx="5"/>
+  <path class="sk-l" d="M395 62 V90 M395 112 L440 150 M460 150 L505 112 M505 90 V62"/>
+  <path class="sk-r" d="M420 51 H480 M410 101 H490"/>
+  <text class="sk-m" x="450" y="195" text-anchor="middle">down → bottleneck → up</text>
+</svg>
+<figcaption>After Fig. 4.10. Skip connections (red) carry the signal past the layers in between. Residual connections add it back after every block or two. U-Net style connections feed early high-resolution features to the matching late layers.</figcaption>
+</figure>
+
+<div class="box">
+  <span class="label">Intuition · the residual stream</span>
+  <p>Picture a transformer as one wide channel, the <strong>residual stream</strong>, running from the input embedding to the output. Each attention or MLP block <em>reads</em> from the stream, computes something, and <em>adds</em> its result back. Nothing is overwritten. A block that has nothing useful to add can output roughly zero and the signal passes through untouched. This view, popularized by interpretability research, explains why residual networks are easy to train (the default is "do nothing", not "scramble everything") and why individual layers can often be removed with surprisingly little damage.</p>
+</div>
+
+<!-- ===================================================== 4.8 -->
+<h2 id="attention">4.8 Attention layers</h2>
+<p>Many applications need an operation that combines local information from <strong>locations far apart</strong> in a tensor: distant details for coherent image synthesis, or words at different positions in a paragraph for a grammatical or semantic decision.</p>
+<p>Fully connected layers can't handle large signals or signals of variable size. Convolutions can't move information quickly over long distances. Pooling convolution outputs over large areas crams many signals into too few dimensions. <strong>Attention layers</strong> address this directly: for each component of the output, they compute an attention score to each component of the input, with no locality constraint, and average the features accordingly.</p>
+<p>They're considerably more complicated than other layers, but they've become standard in many recent models and are the key building block of transformers, the dominant architecture for LLMs (§5.3, §7.1).</p>
+
+<h3>Attention operator</h3>
+<p>Given a tensor \(Q\) of <strong>queries</strong> of size \(N^Q\times D^{QK}\), a tensor \(K\) of <strong>keys</strong> of size \(N^{KV}\times D^{QK}\), and a tensor \(V\) of <strong>values</strong> of size \(N^{KV}\times D^V\), the attention operator computes \(Y = \operatorname{att}(Q,K,V)\) of size \(N^Q\times D^V\). First, for every query \(q\) and key \(k\), it computes an attention score as the softmax of the dot products between that query and all the keys:</p>
+$$A_{q,k} = \frac{\exp\big(\tfrac{1}{\sqrt{D^{QK}}}\,Q_q\cdot K_k\big)}{\sum_l \exp\big(\tfrac{1}{\sqrt{D^{QK}}}\,Q_q\cdot K_l\big)}.$$
+<p>The factor \(1/\sqrt{D^{QK}}\) keeps the range of values roughly constant even for large \(D^{QK}\). Then each query gets a value computed as the attention-weighted average of the values:</p>
+$$Y_q = \sum_k A_{q,k}\,V_k,$$
+<p>or, in matrix form for all queries at once:</p>
+$$\operatorname{att}(Q,K,V) = \underbrace{\operatorname{softargmax}\Big(\frac{QK^\top}{\sqrt{D^{QK}}}\Big)}_{A}\,V.$$
+<p>If a query matches one key much more than the others, its attention score is close to 1 and the output is essentially that key's value. If it matches several keys equally, the output is the average of their values.</p>
+
+<div class="box">
+  <span class="label">Intuition · a soft dictionary</span>
+  <p>A Python dictionary does a <em>hard</em> lookup: find the key equal to the query and return its value. Attention does a <em>soft</em> lookup: compare the query with every key, turn the similarities into weights that sum to 1, and return the weighted blend of values. Because every step is differentiable, the model can <em>learn</em> what to put in queries, keys and values. In a sentence, "it" might learn to issue a query like "I'm a pronoun, looking for a recent singular noun", which the key of "cat" matches.</p>
+</div>
+
+<div class="demo" data-demo="attention-lookup">
+  <canvas aria-label="Query and keys in 2D with attention weights and blended output colour"></canvas>
+  <div class="controls">
+    <label><span>Sharpness (plays the role of the 1/√D scaling) = <b data-out="sharp"></b></span><input type="range" data-k="sharp" min="-1" max="1" step="0.02" value="0"></label>
+  </div>
+  <p class="hint">Drag the triangle (the query) or any key. Each key's value is its colour, and the output on the right is the weighted blend. Scores are <em>dot products</em>, not distances: a key far from the centre, pointing the same way as the query, beats a key that's close by. Push sharpness up and attention becomes almost a hard lookup (one key wins). Pull it down and the output turns into a grey average of everything.</p>
+</div>
+
+<div class="box added">
+  <span class="label">Beyond the book · why exactly \(1/\sqrt{D}\)</span>
+  <p>If query and key components are independent with variance 1, then \(Q_q\cdot K_k = \sum_{i=1}^{D} q_i k_i\) has variance \(D\), so a typical score is about \(\pm\sqrt{D}\). With \(D = 128\), that's around ±11. The softmax of such large numbers is nearly one-hot, and its gradients nearly vanish, the same saturation problem as tanh. Dividing by \(\sqrt D\) brings the scores back to unit scale, wherever the sharpness slider above is in its comfortable middle range.</p>
+</div>
+
+<p>Two extensions are standard. First, the attention matrix can be <strong>masked</strong> before normalization. Making the operator <strong>causal</strong> uses a mask that keeps entries on and below the diagonal and removes those above, so \(Y_q\) can't depend on keys and values at positions after \(q\). That's exactly the causal structure §3.2 needs. Second, the attention matrix goes through dropout before being multiplied by \(V\).</p>
+<p>Because a dot product is computed for every query–key pair, attention's cost is <strong>quadratic in sequence length</strong>. That's a problem for applications with tens of thousands of tokens or more. Many attempts have been made to reduce it, for example combining dense attention in a local window with sparse long-range attention (Beltagy et al., 2020), or <em>linearizing</em> the operator so that, by associativity of the matrix product, the key–value product is computed before multiplying by the queries (Katharopoulos et al., 2020).</p>
+
+<div class="demo" data-demo="attention-matrix">
+  <canvas aria-label="Attention matrix for a sentence with optional causal mask"></canvas>
+  <div class="readout">
+    <span>Sequence length T = <b data-out="T"></b></span>
+    <span>Score entries T² = <b data-out="cells"></b></span>
+    <span style="color:var(--fg-muted)" data-out="cells4k"></span>
+  </div>
+  <div class="controls">
+    <label><span>Tokens</span><input type="range" data-k="T" min="4" max="16" step="1" value="10"></label>
+    <label style="flex-direction:row;align-items:center;gap:.4rem"><input type="checkbox" data-k="causal" checked> Causal mask (GPT-style)</label>
+  </div>
+  <p class="hint">Each row is one token's query, and darker cells mean more attention. Every row sums to 1. The weights here come from toy random embeddings, not a trained model, so the <em>pattern</em> is meaningless, but the <em>structure</em> is real. With the causal mask on, each token sees only itself and earlier tokens, which gives the triangle. Drag the token count: doubling T quadruples the matrix. At 128,000 tokens it has 1.6 × 10<sup>10</sup> entries per head per layer.</p>
+</div>
+
+<div class="box modern">
+  <span class="label">In today's systems · the KV cache and why heads share keys</span>
+  <p>During generation (§3.2), each new token needs attention to all previous tokens. Their keys and values don't change, so they're stored in a <strong>KV cache</strong> instead of being recomputed. That cache is often the real memory bottleneck. For Llama 3 8B it takes \(2\,(K, V)\times 8 \text{ heads} \times 128 \text{ dims}\times 2\text{ bytes}\times 32\text{ layers} = 128\) KB per token, so 1 GB for an 8,000-token conversation, <em>per user</em>.</p>
+  <p>The "8 heads" there is itself a trick. Llama 3 8B has 32 query heads, but groups of 4 share one key/value head (<strong>grouped-query attention</strong>), which cuts the cache by 4× with little loss in quality. Alongside FlashAttention (§2.1), these are the main engineering reasons long context windows became affordable. Some newer architectures, such as state-space models (Mamba) and linear-attention hybrids, replace part of the attention entirely to avoid the quadratic cost.</p>
+</div>
+
+<h3>Multi-head attention layer</h3>
+<p>This attention operator has no parameters. It's the core of the <strong>multi-head attention</strong> layer, whose structure is defined by a number \(H\) of <strong>heads</strong> and three sets of \(H\) trainable weight matrices,</p>
+<ul>
+  <li>\(W^Q\) of size \(H\times D\times D^{QK}\), \(W^K\) of size \(H\times D\times D^{QK}\), and \(W^V\) of size \(H\times D\times D^V\),</li>
+</ul>
+<p>which compute the queries, keys and values from the input, plus a final matrix \(W^O\) of size \(HD^V\times D\) that combines the heads' results. It takes three sequences \(X^Q\) (\(N^Q\times D\)), \(X^K\) and \(X^V\) (both \(N^{KV}\times D\)), and for each head computes</p>
+$$Y_h = \operatorname{att}\big(X^Q W^Q_h,\; X^K W^K_h,\; X^V W^V_h\big).$$
+<p>The \(H\) results are concatenated along the feature axis and multiplied by \(W^O\): \(Y = (Y_1\mid\cdots\mid Y_H)\,W^O\).</p>
+<p>As §5.3 shows, this layer builds two structures: <strong>self-attention</strong>, where \(X^Q\), \(X^K\) and \(X^V\) are the same sequence, and <strong>cross-attention</strong>, where \(X^K = X^V\) come from another sequence, such as the source sentence in translation. Without a mask, attention is <strong>invariant</strong> to permuting the keys and values together, and <strong>equivariant</strong> to permuting the queries. Attention has no built-in notion of order. That's why §4.10 is needed.</p>
+
+<div class="box added">
+  <span class="label">Beyond the book · what different heads end up doing</span>
+  <p>Several heads let the layer run several different lookups in parallel, each in its own small subspace. In trained models, interpretability work has found recognizable head types. <strong>Previous-token heads</strong> attend to the token just before. <strong>Induction heads</strong> find an earlier occurrence of the current token and copy whatever followed it ("…Harry Potter … Harry → Potter"). They're thought to underlie much of in-context learning (§7.1). Other heads track syntax, such as attending from a verb to its subject. None of this is designed in. It emerges from next-token training.</p>
+</div>
+
+<!-- ===================================================== 4.9 -->
+<h2 id="embedding">4.9 Token embedding</h2>
+<p>Discrete tokens often need to be turned into vectors. An <strong>embedding layer</strong> does this with a lookup table mapping integers to vectors. Its hyperparameters are the number \(N\) of possible token values and the output dimension \(D\), and it has one trainable \(N\times D\) matrix \(M\). For an integer tensor \(X\) of shape \(D_1\times\cdots\times D_K\) with values in \(\{0,\dots,N-1\}\), it returns a real tensor of shape \(D_1\times\cdots\times D_K\times D\):</p>
+$$Y[d_1,\dots,d_K] = M\big[X[d_1,\dots,d_K]\big].$$
+
+<div class="box added">
+  <span class="label">Beyond the book · an embedding is a linear layer in disguise</span>
+  <p>Looking up row \(i\) of \(M\) is the same as multiplying a one-hot vector \(e_i\) by \(M\): \(e_i^\top M\). So an embedding is a fully connected layer applied to one-hot inputs, implemented as an indexing operation because multiplying by a mostly-zero vector would waste compute. Training places tokens that are used similarly close together, which gives the famous vector arithmetic of word2vec: king − man + woman ≈ queen. For a sense of scale, Llama 3's vocabulary of 128,256 tokens with \(D = 4096\) gives an embedding matrix of 525 million parameters, about 6.5% of the 8B model. Many models reuse the same matrix (transposed) for the output layer that produces next-token logits, which is called weight tying.</p>
+</div>
+
+<!-- ===================================================== 4.10 -->
+<h2 id="posenc">4.10 Positional encoding</h2>
+<p>A fully connected layer's processing depends on the positions of features in both the input and output tensors. Convolutional and multi-head attention layers, by contrast, are <strong>blind to absolute position</strong>. That's the source of their strong invariance and inductive bias, useful for stationary signals.</p>
+<p>It's a problem when processing needs absolute positions: in image synthesis, where scene statistics aren't fully stationary, and in language, where the relative positions of words strongly affect meaning. ("Dog bites man" and "man bites dog" contain the same tokens.)</p>
+<p>The standard solution is to add or concatenate, at every position, a <strong>positional encoding</strong>: a feature vector that depends on the position. It can be learned like other parameters or defined analytically. The original transformer adds sines and cosines of the sequence index at various frequencies:</p>
+$$\operatorname{pos\text{-}enc}[t,d] = \begin{cases}\sin\!\big(t / T^{d/D}\big) &amp; \text{if } d \text{ is even},\\ \cos\!\big(t / T^{(d-1)/D}\big) &amp; \text{otherwise,}\end{cases}\qquad T = 10^4.$$
+
+<div class="demo" data-demo="posenc">
+  <canvas class="heat" aria-label="Heatmap of sinusoidal positional encodings: position horizontally, dimension vertically"></canvas>
+  <canvas class="sim" style="margin-top:.6rem" aria-label="Dot-product similarity between the selected position and all positions"></canvas>
+  <div class="readout"><span>Selected position t = <b data-out="t0"></b></span></div>
+  <p class="hint">Top: position runs left to right (64 positions), dimension top to bottom (64 dimensions). Early dimensions oscillate fast and later ones slowly, like the hands of a clock, from seconds down to hours. Each position gets a unique pattern. Hover over the heatmap to choose a position. The curve below shows its similarity to every other position: highest at itself and falling off smoothly with distance, the same shape wherever you are. So <em>relative</em> distance is readable from the encodings.</p>
+</div>
+
+<div class="box modern">
+  <span class="label">In today's systems · RoPE</span>
+  <p>Most current LLMs (Llama, Mistral, Qwen, Gemma and others) don't add a positional vector at all. They use <strong>rotary position embedding</strong> (RoPE): before the dot product, each pair of query and key coordinates is <em>rotated</em> by an angle proportional to the token's position, at the same spread of frequencies as above. A query rotated by \(\theta_m\) dotted with a key rotated by \(\theta_n\) depends only on \(\theta_m - \theta_n\), so attention scores depend on <strong>relative</strong> position by construction. Context extension methods (for example position interpolation and YaRN) work by rescaling those rotation frequencies, which is how models trained on 8K tokens get extended to 128K or more.</p>
+</div>
+
+<!-- ===================================================== wrap-up -->
+<h2 id="takeaways">Key takeaways</h2>
+<ul>
+  <li>Linear layers hold most of the parameters and compute. Initialization must scale weights by \(1/\text{fan-in}\) to keep signals stable through depth.</li>
+  <li>Convolutions build in locality and translation equivariance through weight sharing. Stride and dilation make the receptive field grow exponentially with depth.</li>
+  <li>Nonlinearities are what make depth useful. ReLU-family functions keep a gradient of 1 for positive inputs, and modern LLMs use gated variants (SwiGLU).</li>
+  <li>Dropout and pooling are older tools whose roles have shrunk. Normalization and residual connections are what make very deep networks trainable, and modern transformers use pre-norm RMSNorm on a residual stream.</li>
+  <li>Attention is a differentiable soft dictionary lookup. It costs \(O(T^2)\), needs a causal mask for generation, and creates a KV cache that dominates inference memory.</li>
+  <li>Attention ignores order, so position has to be injected, today mostly through rotations of queries and keys (RoPE).</li>
+</ul>
+
+<h2 id="check">Check yourself</h2>
+<div class="quiz">
+  <details>
+    <summary>1. A 3×3 convolution maps 64 channels to 128 channels. How many parameters does it have, and does that depend on image size?</summary>
+    <p>\(128 \times 64 \times 3 \times 3 = 73{,}728\) weights plus 128 biases, 73,856 in total. It doesn't depend on image size, because the same filters are applied at every position. A fully connected layer between the same tensors at 32×32 would need about \(65{,}536 \times 131{,}072 \approx 8.6\times10^9\) parameters.</p>
+  </details>
+  <details>
+    <summary>2. Why would BatchNorm be a bad idea inside a GPT-style model generating text for one user?</summary>
+    <p>At generation time the batch is often one sequence, sometimes one token at a time, so batch statistics are meaningless or degenerate (B = 2 already forces outputs to ±1 in the demo). Even in training, it would make each sequence's processing depend on unrelated sequences in the batch. LayerNorm and RMSNorm normalize each token's own feature vector and behave identically in training and inference.</p>
+  </details>
+  <details>
+    <summary>3. What does a residual connection change about the gradient that reaches early layers?</summary>
+    <p>The Jacobian of \(x + f(x)\) is \(I + J_f\). Even if \(J_f\) is tiny (a "gradient-killing" block), the identity term passes the gradient through unchanged. Across many blocks the gradient therefore always has a direct path to early layers, instead of being a product of many possibly small factors.</p>
+  </details>
+  <details>
+    <summary>4. Without positional information, what would a transformer conclude about "dog bites man" versus "man bites dog"?</summary>
+    <p>Nothing different. Self-attention without a mask is equivariant to permutation, so each token's output is the same function of the same set of tokens, just reordered, and any order-independent readout gives identical results. A causal mask breaks this symmetry partly, which is why some decoder-only models work tolerably even without explicit positional encodings, but explicit positions (or RoPE) make order cheap to use.</p>
+  </details>
+  <details>
+    <summary>5. Doubling the context length from 64K to 128K tokens: what happens to the attention score matrix and to the KV cache?</summary>
+    <p>The score matrix grows 4× (it's T × T), though FlashAttention avoids ever storing it whole. The compute to fill it also grows 4×. The KV cache grows only 2×, linearly in T. But at these lengths the cache is tens of GB per user, which is why grouped-query attention and cache quantization matter.</p>
+  </details>
+</div>
+
+<nav class="chapter-nav">
+  <a class="prev" href="03-training.html"><small>← Previous</small>3 · Training</a>
+  <span class="placeholder"></span>
+</nav>
+</main>
+
+<footer>
+  Adapted from <a href="https://fleuret.org/public/lbdl.pdf"><em>The Little Book of Deep Learning</em></a> by François Fleuret (v1.3), licensed under
+  <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>. This adaptation rewords, reorganizes and adds material, and is shared under the same license. Additions are marked and are not the original author's.
+</footer>
+</body>
+</html>
