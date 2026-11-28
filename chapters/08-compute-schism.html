@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>8 · The Compute Schism — The Little Book of Deep Learning (adapted)</title>
+<script>try{var t=localStorage.getItem("lbdl-theme");if(t)document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+<link rel="stylesheet" href="../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/style.css">
+<script defer src="../assets/vendor/katex/katex.min.js"></script>
+<script defer src="../assets/vendor/katex/contrib/auto-render.min.js"></script>
+<script defer src="../assets/book.js"></script>
+<script defer src="../assets/demos/common.js"></script>
+<script defer src="../assets/demos/ch8.js"></script>
+</head>
+<body>
+
+<header class="topbar">
+  <a class="title" href="../index.html">Little Book of Deep Learning</a>
+  <span>Ch. 8</span>
+  <span class="spacer"></span>
+  <button class="theme-toggle" type="button">Theme</button>
+  <div class="progress"></div>
+</header>
+
+<main>
+<p class="kicker">Part III · Applications · Chapter 8</p>
+<h1>The Compute Schism</h1>
+<p class="lede">Training a frontier model takes a datacenter. Using and adapting one doesn't have to. Four techniques that let ordinary hardware get a lot out of big models: better prompts, smaller numbers, tiny add-on weights, and mixing models together.</p>
+
+<div class="legend-note">
+  <b>How to read this chapter:</b> each section opens with its <b>core idea</b> in a few sentences. The main text follows the book. Extra and up-to-date material is folded into <span class="chip modern">Go deeper</span> boxes. Open them on a second read, or skip them.
+  <br>Sections: <a href="#prompting">8.1 Prompt engineering</a> · <a href="#quantization">8.2 Quantization</a> · <a href="#adapters">8.3 Adapters (LoRA)</a> · <a href="#merging">8.4 Model merging</a>
+</div>
+
+<p>Scale is critical to the performance of deep models, and as §3.7 showed, Large Language Models in particular can need far more memory and compute than consumer hardware provides. Training such a model from scratch takes resources only large companies or public bodies have. But techniques exist for <strong>inference</strong> and <strong>adaptation to specific tasks</strong> under tight resource constraints. Running a model locally rather than through a provider can be very attractive for cost or confidentiality reasons.</p>
+
+<div class="box">
+  <span class="label">Intuition · the map of this chapter</span>
+  <div class="table-wrap">
+  <table>
+    <tr><th>Technique</th><th>What changes</th><th>Weights touched?</th><th>Typical cost</th></tr>
+    <tr><td>8.1 Prompting</td><td>The <em>input</em></td><td>No</td><td>Free, but uses context</td></tr>
+    <tr><td>8.2 Quantization</td><td>How weights are <em>stored</em></td><td>Rounded, not retrained</td><td>Minutes, on any machine</td></tr>
+    <tr><td>8.3 Adapters (LoRA)</td><td>A small <em>add-on</em> to the weights</td><td>Frozen, plus ~0.1–1% new ones</td><td>Hours, on one GPU</td></tr>
+    <tr><td>8.4 Merging</td><td>Several models' weights <em>combined</em></td><td>Arithmetic only, no training</td><td>Minutes</td></tr>
+  </table>
+  </div>
+</div>
+
+<!-- ===================================================== 8.1 -->
+<h2 id="prompting">8.1 Prompt engineering</h2>
+
+<div class="core">
+  <span class="label">Core idea</span>
+  <p>An LLM continues text (§7.1). So the cheapest way to change what it does is to change the text you give it: show examples, ask it to work step by step, or paste in the documents it needs. Nothing is trained. You're steering a fixed model through its input.</p>
+</div>
+
+<p>The simplest way to specialize or improve an LLM on a small budget is <strong>prompt engineering</strong>: carefully crafting the beginning of the text sequence to bias the autoregressive process. This moves part of the information traditionally stored in the model's parameters into its input. The few-shot classification of §7.1 is a simple example. Long, sophisticated prompts extend the strategy to complex tasks.</p>
+<p>Since a prompt's job is to tap the "good" biases present in the training data, it benefits from surprising tricks, such as stating that the answer is written by a skilled professional. On the web, text attributed to experts tends to be better, so that framing makes better continuations more likely.</p>
+<p>The model's <strong>context size</strong>, the number of tokens it can work on, directly limits how much information a prompt can hold. It's constrained mostly by the cost of standard attention, which is quadratic in context size (§4.8).</p>
+
+<h3>Chain of thought</h3>
+<p>A remarkable kind of prompting makes the model generate <strong>intermediate steps</strong> before the answer itself. Such a <strong>chain of thought</strong> consists of successive steps that are each simpler, so they were modelled better during training and are predicted more reliably. Here's the book's example with the Llama-3-8B base model. Normal text is the prompt, and the highlighted part is generated:</p>
+
+<div class="fewshot">
+  <p>Q: Gina has 105 beans, she gives 23 beans to Bob, and prepares a soup with 53 beans. How many beans are left? A: <mark>There are 29 beans left.</mark></p>
+  <p>Q: I prepare 53 pancakes, eat 5 of them and give 7 to Gina. I then prepare 26 more. How many pancakes are left? A: <mark>27 pancakes are left.</mark> ✗</p>
+  <hr style="margin:.6rem 0">
+  <p>Q: Gina has 105 beans, she gives 23 beans to Bob, and prepares a soup with 53 beans. How many beans are left? A: Let's proceed step by step: Gina has 105 beans, she gives 23 beans to Bob (82 left), and prepares a soup with 53 beans (29 left). So there are 29 beans left.</p>
+  <p>Q: I prepare 53 pancakes, eat 5 of them and give 7 to Gina. I then prepare 26 more. How many pancakes are left? A: Let's proceed step by step: <mark>53 pancakes, eat 5 of them (48 left), give 7 to Gina (41 left), prepare 26 more (67 left). So there are 67 pancakes left.</mark> ✓</p>
+</div>
+<p style="font-family:var(--sans);font-size:.85rem;color:var(--fg-muted);margin-top:.4rem">After Fig. 8.1. Top: answering directly gives the wrong answer (27). Bottom: with a worked example as a model, the generation breaks the problem into simple subtractions and additions and gets 67.</p>
+
+<div class="box">
+  <span class="label">Intuition · why writing it out helps</span>
+  <p>Each generated token gets the same fixed amount of computation, one pass through the network. "53 − 5 − 7 + 26" in a single token is a big leap. Written out, each token only has to do one small, familiar step, and every intermediate result sits in the context where attention can read it back. The model's own output becomes its scratchpad.</p>
+</div>
+
+<h3>Retrieval-augmented generation</h3>
+<p>Prompting can also connect a language model to an <strong>external knowledge base</strong>. The model then acts as a smart interface: users ask questions in natural language and get answers that combine information <em>not</em> stored in the model's parameters. In <strong>retrieval-augmented generation</strong> (RAG), an embedding model retrieves the documents whose embeddings are closest to the user's query (the same kind of embedding as CLIP's text side, §6.6). A prompt is then built from the retrieved documents plus instructions to use them, and the generative model writes the answer.</p>
+
+<div class="demo" data-demo="rag">
+  <label><span>Ask the (fictional) Northwind Labs employee handbook</span><input type="text" data-k="query" value="Can I bring my dog to the office?"></label>
+  <div class="buttons">
+    <button data-q="When does the cafeteria close on Friday?">Cafeteria on Friday?</button>
+    <button data-q="How many holiday days do I get?">Holiday days?</button>
+    <button data-q="I lost my badge, what should I do?">Lost badge?</button>
+    <button data-q="What is the capital of Japan?">Capital of Japan?</button>
+  </div>
+  <div class="readout"><span><b>1 · Retrieve</b>: the 3 handbook entries most similar to the question</span></div>
+  <ul class="rag-hits"></ul>
+  <div class="readout"><span><b>2 · Build the prompt</b> that the LLM will actually receive</span></div>
+  <pre class="rag-prompt"></pre>
+  <p class="hint">A generic LLM can't know a private company's rules: they were never in its training data. RAG doesn't retrain anything. It finds the relevant text and puts it in the prompt, and the LLM then only has to read and rephrase, which it's very good at. Similarity here is computed with simple word statistics (TF-IDF) as a stand-in for a neural embedding model, which would also match synonyms ("dog" ↔ "pet"). Try "Capital of Japan?": nothing relevant is retrieved, and the instructions tell the model to say it doesn't know rather than guess.</p>
+</div>
+
+<details class="more">
+  <summary>Go deeper · prompting in today's systems</summary>
+  <ul>
+    <li><strong>Context windows have exploded.</strong> They went from 2,048 tokens (GPT-3) to 128K (Llama 3.1) and 1M or more (Gemini 1.5), thanks to FlashAttention, grouped-query attention and RoPE scaling (§4.8, §4.10). Whole codebases or books now fit in a prompt, which competes with RAG for some uses. RAG is still cheaper and easier to keep up to date.</li>
+    <li><strong>Chain of thought moved inside the model.</strong> Reasoning models (o1, DeepSeek-R1 and successors, §6.7) are trained with RL to produce long internal chains of thought <em>without being asked</em>. Spending more tokens "thinking" improves answers, a new scaling axis called <strong>test-time compute</strong>: you can buy accuracy with inference time instead of model size.</li>
+    <li><strong>Tools and agents.</strong> A prompt can describe tools (search, a calculator, code execution, company APIs). The model emits a structured call, the system runs it and pastes the result back into the context, and generation continues. Agents are this loop run for many steps. Retrieval is one such tool.</li>
+    <li><strong>Real RAG pipelines</strong> split documents into chunks, embed them into a vector database, often combine embedding search with keyword search, and re-rank the top hits with a second model before building the prompt.</li>
+  </ul>
+</details>
+
+<!-- ===================================================== 8.2 -->
+<h2 id="quantization">8.2 Quantization</h2>
+
+<div class="core">
+  <span class="label">Core idea</span>
+  <p>For one user, generating text is limited by how fast weights can be read from memory, not by arithmetic (§2.1). So store each weight in 4 bits instead of 16: the model gets about 3–4× smaller and faster, and, surprisingly, barely worse.</p>
+</div>
+
+<p>Training, or generating many streams at once, benefits from high-end parallel hardware. But deploying an LLM for individual use usually means <strong>single-stream inference</strong>, which is limited by memory size and speed far more than by computation.</p>
+<p>As §2.1 said, parameters, activations and gradients are usually stored with 32 or 16 bits. That precision is needed for <em>training</em>, so that tiny gradual changes can accumulate. But at inference, activations are sums of many terms, so quantization errors are mitigated by an averaging effect. This is even more true for large architectures, and models quantized down to <strong>6 or even 4 bits per parameter</strong> perform remarkably well. Besides the smaller memory footprint, quantization also makes inference significantly faster.</p>
+<p>This motivated software to quantize existing models after training (<strong>post-training quantization</strong>) and run them single-stream on consumer hardware, such as <strong>llama.cpp</strong>. It implements many formats, applying specific quantization levels to different weight matrices, for instance more bits for the attention \(W^V\) weights and the feed-forward weights.</p>
+<p>One example is llama.cpp's <strong>Q4_1</strong> format. It quantizes each block of 32 consecutive weights separately, storing a scale \(d\) and an offset \(m\) in FP16 for the block, and encoding each weight \(x\) as a 4-bit integer \(q\in\{0,\dots,15\}\). The dequantized value is \(\tilde x = d\,q + m\). The block took 32 × 2 = 64 bytes in FP16. Quantized, it takes 4 bytes for \(d\) and \(m\) plus 32 × 4 bits = 16 bytes for the weights: 20 bytes in total, or 5 bits per weight.</p>
+
+<div class="demo" data-demo="quant">
+  <canvas aria-label="Original and quantized weights with quantization levels per block"></canvas>
+  <div class="controls">
+    <label><span>Bits per weight = <b data-out="bits"></b></span><input type="range" data-k="bits" min="2" max="8" step="1" value="4"></label>
+    <label><span>Block size (weights sharing one scale and offset)</span>
+      <select data-k="block">
+        <option value="32" selected>32 (like Q4_1)</option>
+        <option value="256">256</option>
+        <option value="4096">4096 (one scale for the whole row)</option>
+      </select></label>
+  </div>
+  <div class="readout">
+    <span>Block: <b data-out="block"></b></span>
+    <span>Effective size <b data-out="bpw"></b> per weight</span>
+    <span>An 8B model would take <b data-out="size"></b></span>
+  </div>
+  <div class="readout">
+    <span>Typical error per weight <b data-out="ew"></b></span>
+    <span>Typical error on the layer's output (a 4,096-term sum) <b data-out="ey"></b></span>
+  </div>
+  <p class="hint">Each block of weights gets its own small "ruler" of \(2^{\text{bits}}\) evenly spaced values (grey lines), and every weight snaps to the nearest one (red). The real enemy is <strong>outliers</strong>: LLMs have a few weights far larger than the rest. With one scale for a whole row, an outlier stretches the ruler so far that ordinary weights all round to the same few values. Small blocks confine the damage to 32 weights, which is why every practical format uses them. Then lower the bits and watch both errors climb.</p>
+</div>
+
+<p>Such aggressive quantization degrades models surprisingly little. The book shows this for Llama 7B and 13B. Measured by perplexity on Wikipedia text, a 13B model quantized to 4 bits (about 7 GB) still beats the 7B model in full 16-bit precision (about 13 GB). For a fixed memory budget, <strong>a bigger model with fewer bits per weight beats a smaller model with more</strong>.</p>
+<p>An alternative to post-training quantization is <strong>quantization-aware training</strong>: quantize during the forward pass, but keep high-precision parameters and gradients, and backpropagate as if no quantization had happened. The model then learns weights that survive rounding.</p>
+
+<details class="more added">
+  <summary>Go deeper · what the demo says about the "averaging effect"</summary>
+  <p>The two error readouts in the demo are almost equal. A 4,096-term sum averages the rounding errors, but it averages the signal too, so the <em>relative</em> error on a layer's output is about the same as on each weight: roughly 8% at 4 bits with blocks of 32. The real reason this works is that trained networks are robust to small, unbiased, random-looking perturbations of their weights. They learned under noisy SGD, and their decisions depend on many weights at once. Very large models are more robust still, which is why 4-bit 70B models are so usable.</p>
+</details>
+
+<details class="more">
+  <summary>Go deeper · quantization in today's systems</summary>
+  <ul>
+    <li><strong>Formats you'll meet:</strong> llama.cpp's GGUF files (k-quants such as <code>Q4_K_M</code>, which mix bit widths across layers), GPTQ and AWQ (which use a little calibration data to decide how to round, protecting the weights that matter most), and hardware formats FP8 and FP4, which the newest GPUs compute in natively.</li>
+    <li><strong>The KV cache gets quantized too</strong> (§4.8), since at long contexts it can be larger than the weights.</li>
+    <li><strong>Extreme quantization-aware training:</strong> BitNet b1.58 trains models whose weights are only −1, 0 or +1 (about 1.58 bits), turning most multiplications into additions.</li>
+    <li>This is why a 7–8B model now runs on a laptop and small models (1–3B) run on phones.</li>
+  </ul>
+</details>
+
+<!-- ===================================================== 8.3 -->
+<h2 id="adapters">8.3 Adapters</h2>
+
+<div class="core">
+  <span class="label">Core idea</span>
+  <p>Fine-tuning (§3.6) normally updates every weight, which needs the memory of training. But adapting a model to a task is a <em>small</em> change. So freeze the original weights and train a tiny add-on instead. LoRA adds to each big matrix \(W\) a product of two thin matrices, \(BA\), with often less than 1% as many parameters.</p>
+</div>
+
+<p>Since fine-tuning aims to make only minor changes to an existing model, techniques have been developed that add components with few parameters, called <strong>adapters</strong>, to the pre-trained architecture, and freeze all the original parameters. The dominant method today is <strong>Low-Rank Adaptation</strong> (LoRA), which adds low-rank corrections to some of the model's weight matrices.</p>
+<p>Formally, given a linear operation \(XW^\top\), where \(X\) is an \(N\times D\) tensor of activations and \(W\) a \(C\times D\) weight matrix, LoRA replaces it with</p>
+$$X\,(W + BA)^\top,$$
+<p>where \(A\) (\(R\times D\)) and \(B\) (\(C\times R\)) are trainable, with \(R\ll\min(C,D)\), and \(W\) is frozen. \(A\) is initialized with random Gaussian values and \(B\) with zeros, so fine-tuning starts from a model whose output is <em>identical</em> to the original.</p>
+
+<div class="demo" data-demo="lora">
+  <canvas aria-label="A frozen weight matrix plus a low-rank update B times A, drawn to scale"></canvas>
+  <div class="controls">
+    <label><span>Rank R = <b data-out="rank"></b></span><input type="range" data-k="rank" min="0" max="8" step="1" value="4"></label>
+    <label><span>Apply LoRA to (Llama 3 8B)</span>
+      <select data-k="where">
+        <option value="attn">Attention matrices only (as in the book)</option>
+        <option value="all">All linear layers (common today)</option>
+      </select></label>
+  </div>
+  <div class="readout" style="flex-direction:column;gap:.3rem">
+    <span>One 4096 × 4096 matrix: <b data-out="one"></b></span>
+    <span>Whole model: <b data-out="model"></b> · adapter file ≈ <b data-out="file"></b></span>
+    <span>Memory to fine-tune: <span data-out="mem"></span></span>
+  </div>
+  <p class="hint">The thin strips are the only trainable parameters. Even at rank 256 they're small next to \(W\), and typical ranks are 8–64. \(BA\) can only express changes of rank \(R\), a few "directions" of adjustment, and that turns out to be enough for most adaptations. The memory line uses the 16 bytes per trained parameter of §3.8. LoRA avoids paying that for the 8 billion frozen weights, and QLoRA also stores those frozen weights in 4 bits.</p>
+</div>
+
+<p>The number of parameters to optimize is generally a few percent or less of the original model's. The book's standard procedure modifies only the <strong>attention</strong> weight matrices and leaves the MLPs unchanged. The same strategy has been used to tune diffusion denoisers (§7.2) by fine-tuning the attention blocks responsible for text conditioning.</p>
+<p>LoRA has four practical advantages:</p>
+<ul>
+  <li><strong>Memory:</strong> fewer trainable parameters means much less optimizer state. Adam stores two running averages per trained parameter (§3.3).</li>
+  <li><strong>Compute:</strong> the backward pass gets slightly cheaper.</li>
+  <li><strong>Storage:</strong> applications needing many fine-tuned variants keep the base model once and store each variant as its small \(A, B\) pair.</li>
+  <li><strong>No inference overhead:</strong> after training, \(BA\) can be added into \(W\), giving exactly the base model's architecture and parameter count.</li>
+</ul>
+<p>Quantization (§8.2) barely hurts a model's accuracy, but gradient descent needs high precision in both the gradients and the trained parameters, so that small changes can accumulate. <strong>QLoRA</strong> combines the two: a <em>quantized</em>, frozen base model with <em>unquantized</em> LoRA adapters, cutting memory needs even further.</p>
+
+<details class="more">
+  <summary>Go deeper · LoRA in today's systems</summary>
+  <ul>
+    <li>QLoRA (2023) fine-tuned a 65B model on a single 48 GB GPU, which brought LLM fine-tuning to individuals and small teams. Its authors also found that applying adapters to <em>all</em> linear layers, not only attention, was needed to match full fine-tuning, and that's now common practice.</li>
+    <li>Image-generation communities share thousands of small LoRA files that teach a base diffusion model a style, a character or a product. Each is a few megabytes, loaded on top of the same multi-gigabyte base model.</li>
+    <li>Serving systems can keep one base model in GPU memory and switch between hundreds of customers' LoRAs per request.</li>
+  </ul>
+</details>
+
+<!-- ===================================================== 8.4 -->
+<h2 id="merging">8.4 Model merging</h2>
+
+<div class="core">
+  <span class="label">Core idea</span>
+  <p>If several models were fine-tuned from the <em>same</em> base, each one's change to the base can be treated as a vector, a "task vector". Adding those vectors to the base gives one model with several skills, without any training at all.</p>
+</div>
+
+<p>An alternative to fine-tuning and prompting is to combine several models with different abilities into one, without further training. <strong>Model merging</strong> relies on the compatibility between several fine-tuned versions of the same base model.</p>
+<p>Ilharco et al. (2022) showed that models obtained by fine-tuning a CLIP base model (§6.6) on different image classification datasets can be combined in parameter space, where they show <strong>task arithmetic</strong> properties. Let \(\theta\) be the pre-trained parameters and, for \(t = 1,\dots,T\), let \(\theta_t\) be the parameters after fine-tuning on task \(t\), with residual \(\tau_t = \theta_t - \theta\). Experiments show that the model with parameters</p>
+$$\theta + \tau_1 + \cdots + \tau_T$$
+<p>has <strong>multi-task</strong> abilities. Similarly, <em>subtracting</em> a \(\tau_t\) degrades performance on the corresponding task.</p>
+
+<figure>
+<svg viewBox="0 0 520 210" width="100%" role="img" aria-label="Task arithmetic: base parameters plus two task vectors">
+  <style>.ta-t{font:12px var(--sans);fill:var(--fg)}.ta-m{font:11px var(--sans);fill:var(--fg-muted)}</style>
+  <defs>
+    <marker id="taA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#2f5d8a"/></marker>
+    <marker id="taB" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#e07a1f"/></marker>
+    <marker id="taC" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#7a4b9c"/></marker>
+  </defs>
+  <circle cx="90" cy="160" r="6" fill="var(--fg)"/><text class="ta-t" x="70" y="185">θ (base)</text>
+  <path d="M90 160 L250 150" stroke="#2f5d8a" stroke-width="2.5" marker-end="url(#taA)"/><text class="ta-t" x="160" y="175" fill="#2f5d8a">τ₁</text>
+  <circle cx="255" cy="150" r="5" fill="#2f5d8a"/><text class="ta-m" x="262" y="168">θ₁: good at task 1</text>
+  <path d="M90 160 L160 50" stroke="#e07a1f" stroke-width="2.5" marker-end="url(#taB)"/><text class="ta-t" x="105" y="100" fill="#e07a1f">τ₂</text>
+  <circle cx="162" cy="46" r="5" fill="#e07a1f"/><text class="ta-m" x="40" y="38">θ₂: good at task 2</text>
+  <path d="M255 150 L322 44" stroke="#e07a1f" stroke-width="1.5" stroke-dasharray="5 4" fill="none"/>
+  <path d="M90 160 L322 44" stroke="#7a4b9c" stroke-width="2.5" marker-end="url(#taC)"/>
+  <circle cx="326" cy="42" r="6" fill="#7a4b9c"/><text class="ta-t" x="336" y="38" fill="#7a4b9c">θ + τ₁ + τ₂</text><text class="ta-m" x="336" y="54">good at both</text>
+</svg>
+<figcaption>Task arithmetic, sketched in two dimensions (real parameter space has billions). Each fine-tuning moves the base model a little in its own direction. Because the moves are small and start from the same point, adding them combines the skills. It only works between descendants of the same base: two independently trained models have unrelated parameters, and averaging them produces nonsense.</figcaption>
+</figure>
+
+<p>Methods have been developed to reduce interference between the residuals and to improve performance as the number of tasks grows (Yadav et al., 2023; Yu et al., 2023). Instead of merging in parameter space, models can also be merged by <strong>recombining their layers</strong>. Akiba et al. (2024) do both, using stochastic optimization to search the huge space of combinations. Experiments with three fine-tuned versions of Mistral-7B show that combining the two strategies beats either one alone.</p>
+
+<details class="more">
+  <summary>Go deeper · merging and the rest of the "small compute" toolbox</summary>
+  <ul>
+    <li><strong>Model soups</strong> (2022): averaging the weights of several fine-tuning runs of the same model, with different hyperparameters, often beats the best single run. TIES and DARE (the methods cited above) trim and rescale task vectors before adding them, to limit interference. In 2024, merged models from open-source tools such as mergekit regularly topped open-model leaderboards. Sakana AI's evolutionary merging is the Akiba et al. work.</li>
+    <li><strong>Distillation:</strong> train a small model to imitate a large one's outputs. Many capable small models (for example the distilled versions of DeepSeek-R1) are made this way.</li>
+    <li><strong>Speculative decoding:</strong> a small model drafts several tokens and the big model checks them all in one parallel pass (§2.1), accepting the ones it agrees with. The output is the same, and it's often 2–3× faster.</li>
+    <li><strong>On-device models</strong> (around 1–4B parameters, quantized) now run in phones and laptops, using everything in this chapter.</li>
+  </ul>
+</details>
+
+<!-- ===================================================== wrap-up -->
+<h2 id="takeaways">Key takeaways</h2>
+<ul>
+  <li><strong>Prompting</strong> steers a fixed model through its input. Chain of thought gives it room to compute step by step, and RAG gives it knowledge it was never trained on.</li>
+  <li><strong>Quantization</strong> stores weights in 4–8 bits with a per-block scale. Inference is memory-bound, so it's faster as well as smaller, and a bigger quantized model usually beats a smaller precise one.</li>
+  <li><strong>LoRA</strong> freezes the model and learns a low-rank correction \(BA\) with a tiny fraction of the parameters. QLoRA puts it on top of a 4-bit base, making fine-tuning possible on one GPU.</li>
+  <li><strong>Merging</strong> adds task vectors from fine-tunes of the same base to combine skills without training.</li>
+</ul>
+
+<h2 id="check">Check yourself</h2>
+<div class="quiz">
+  <details>
+    <summary>1. A support chatbot must answer from your company's internal wiki, which changes weekly. Fine-tuning or RAG?</summary>
+    <p>RAG. The knowledge changes often and must be exact and traceable. RAG updates instantly when documents change, can cite its sources, and needs no training. Fine-tuning is better for changing <em>behaviour</em> or style, not for keeping up with changing facts.</p>
+  </details>
+  <details>
+    <summary>2. You have a GPU with 16 GB of memory. Which is likely better: a 7B model in 16-bit or a 14B model in 4-bit?</summary>
+    <p>A 7B model in 16-bit needs about 14 GB, nearly all the memory. A 14B model at about 4.5 bits per weight needs about 8 GB and leaves room for the KV cache. As the book's llama.cpp measurements show, the bigger quantized model usually has the lower perplexity, and it generates faster too, since fewer bytes are read per token.</p>
+  </details>
+  <details>
+    <summary>3. Why does LoRA initialize B to zero?</summary>
+    <p>So that \(BA = 0\) at the start and the adapted model computes exactly what the pre-trained model computed. Fine-tuning then begins from known-good behaviour and only moves away as the gradients justify. If both were random, training would start from a randomly damaged model.</p>
+  </details>
+  <details>
+    <summary>4. Why can't you merge Llama 3 8B with an unrelated 8B model by averaging their weights?</summary>
+    <p>Task arithmetic relies on both models being small moves from the <em>same</em> starting point, so their parameters correspond. Independently trained networks organize their neurons arbitrarily (any permutation of hidden units gives the same function), so averaging matching positions mixes unrelated features and destroys both models.</p>
+  </details>
+</div>
+
+<nav class="chapter-nav">
+  <a class="prev" href="07-synthesis.html"><small>← Previous</small>7 · Synthesis</a>
+  <a class="next" href="09-missing-bits.html"><small>Next →</small>The Missing Bits</a>
+</nav>
+</main>
+
+<footer>
+  Adapted from <a href="https://fleuret.org/public/lbdl.pdf"><em>The Little Book of Deep Learning</em></a> by François Fleuret (v1.3), licensed under
+  <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>. This adaptation rewords, reorganizes and adds material, and is shared under the same license. Additions are marked and are not the original author's.
+</footer>
+</body>
+</html>

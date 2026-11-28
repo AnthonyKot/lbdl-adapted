@@ -410,3 +410,25 @@ footer a { color: var(--fg-muted); }
 .fewshot p { margin: 0.5rem 0; }
 .fewshot mark { background: var(--added-soft); color: var(--added); font-weight: 700; padding: 0 0.15rem; border-radius: 3px; }
 .demo button:disabled { opacity: 0.5; cursor: default; }
+
+/* ---------- chapter 8: lighter reading format ---------- */
+.core {
+  margin: 0.4rem 0 1.4rem;
+  padding: 0.9rem 1.1rem;
+  border-radius: 10px;
+  background: var(--bg-soft);
+  border: 1px solid var(--rule);
+  font-size: 1.05rem;
+}
+.core > .label { display: block; font-family: var(--sans); font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--fg-muted); margin-bottom: 0.25rem; }
+.core p:last-child { margin-bottom: 0; }
+details.more { margin: 1.4rem 0; border: 1px solid var(--rule); border-left: 3px solid var(--modern); border-radius: 0 8px 8px 0; padding: 0.6rem 1rem; background: var(--modern-soft); }
+details.more.added { border-left-color: var(--added); background: var(--added-soft); }
+details.more > summary { cursor: pointer; font-family: var(--sans); font-size: 0.9rem; font-weight: 650; color: var(--modern); }
+details.more.added > summary { color: var(--added); }
+details.more[open] > summary { margin-bottom: 0.6rem; }
+details.more > :last-child { margin-bottom: 0.3rem; }
+.rag-hits { list-style: none; padding: 0; margin: 0.7rem 0 0; font-size: 0.88rem; }
+.rag-hits li { background: var(--bg); border: 1px solid var(--rule); border-radius: 6px; padding: 0.5rem 0.7rem; margin-bottom: 0.4rem; }
+.rag-score { color: var(--fg-muted); font-size: 0.78rem; margin-left: 0.4rem; }
+.rag-prompt { white-space: pre-wrap; margin: 0.5rem 0 0; font-size: 0.8rem; }
