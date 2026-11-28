@@ -345,21 +345,20 @@ footer a { color: var(--fg-muted); }
 }
 .demo textarea { min-height: 5.5rem; resize: vertical; }
 .bpe-view, .bpe-probe {
-  display: flex; flex-wrap: wrap; gap: 3px;
-  margin-top: 0.6rem; padding: 0.6rem;
+  margin-top: 0.6rem; padding: 0.6rem 0.7rem;
   background: var(--bg); border-radius: 8px; border: 1px solid var(--rule);
   max-height: 12rem; overflow-y: auto;
+  font: 0.9rem/1.9 var(--mono);
 }
 .tok {
-  font: 0.8rem var(--mono);
-  padding: 0.05rem 0.3rem;
-  border-radius: 4px;
-  background: hsl(var(--h) 70% 88%);
-  color: hsl(var(--h) 60% 22%);
-  white-space: pre;
+  white-space: pre-wrap;
+  padding: 0.12rem 0;
+  border-radius: 3px;
+  background: hsl(var(--h) 75% 87%);
+  color: hsl(var(--h) 60% 20%);
 }
-:root[data-theme="dark"] .tok { background: hsl(var(--h) 35% 26%); color: hsl(var(--h) 70% 85%); }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .tok { background: hsl(var(--h) 35% 26%); color: hsl(var(--h) 70% 85%); } }
+:root[data-theme="dark"] .tok { background: hsl(var(--h) 35% 28%); color: hsl(var(--h) 70% 88%); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .tok { background: hsl(var(--h) 35% 28%); color: hsl(var(--h) 70% 88%); } }
 .bpe-merges { font: 0.8rem/1.5 var(--mono); list-style: none; padding: 0; margin: 0.6rem 0 0; color: var(--fg-muted); white-space: pre; overflow-x: auto; }
 .opt-status { display: flex; flex-wrap: wrap; gap: 0.3rem 1.2rem; margin-top: 0.7rem; font-variant-numeric: tabular-nums; }
 .demo .row { display: flex; flex-wrap: wrap; gap: 0.5rem 1.2rem; align-items: center; margin-top: 0.7rem; }

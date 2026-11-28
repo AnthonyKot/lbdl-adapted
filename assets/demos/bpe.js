@@ -62,23 +62,26 @@
     const mergesEl = root.querySelector(".bpe-merges");
     let state = initState(ta.value);
 
-    const hue = function (tok) { let h = 0; for (const ch of tok) h = (h * 31 + ch.codePointAt(0)) % 360; return h; };
+    // Tokens are shown as running text (spaces kept as spaces), with backgrounds cycling
+    // through a few colours so neighbouring tokens are easy to tell apart.
+    const HUES = [210, 140, 35, 280, 350];
+    let idx = 0;
     const chip = function (tok) {
       const s = document.createElement("span");
-      s.className = "tok"; s.textContent = tok.replace(/▁/g, "␣");
-      s.style.setProperty("--h", hue(tok));
+      s.className = "tok"; s.textContent = tok.replace(/▁/g, " ");
+      s.style.setProperty("--h", HUES[idx++ % HUES.length]);
       return s;
     };
 
     function render() {
       const merges = state.merges;
       const nChars = state.words.reduce(function (a, w) { return a + w.length + 1; }, 0);
-      view.innerHTML = "";
+      view.innerHTML = ""; idx = 0;
       let nTok = 0;
       state.words.slice(0, 80).forEach(function (w) { tokenizeWord(w, merges).forEach(function (t) { view.appendChild(chip(t)); }); });
       state.words.forEach(function (w) { nTok += tokenizeWord(w, merges).length; });
       const probeOut = root.querySelector(".bpe-probe");
-      probeOut.innerHTML = "";
+      probeOut.innerHTML = ""; idx = 0;
       probe.value.replace(/\s+/g, " ").trim().split(" ").filter(Boolean).forEach(function (w) {
         tokenizeWord(w, merges).forEach(function (t) { probeOut.appendChild(chip(t)); });
       });
