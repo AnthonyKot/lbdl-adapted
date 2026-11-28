@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>6 · Prediction — The Little Book of Deep Learning (adapted)</title>
+<script>try{var t=localStorage.getItem("lbdl-theme");if(t)document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+<link rel="stylesheet" href="../assets/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="../assets/style.css">
+<script defer src="../assets/vendor/katex/katex.min.js"></script>
+<script defer src="../assets/vendor/katex/contrib/auto-render.min.js"></script>
+<script defer src="../assets/book.js"></script>
+<script defer src="../assets/demos/common.js"></script>
+<script defer src="../assets/demos/ch6-vision.js"></script>
+<script defer src="../assets/demos/clip-core.js"></script>
+<script defer src="../assets/demos/rl-core.js"></script>
+<script defer src="../assets/demos/ch6-other.js"></script>
+</head>
+<body>
+
+<header class="topbar">
+  <a class="title" href="../index.html">Little Book of Deep Learning</a>
+  <span>Ch. 6</span>
+  <span class="spacer"></span>
+  <button class="theme-toggle" type="button">Theme</button>
+  <div class="progress"></div>
+</header>
+
+<main>
+<p class="kicker">Part III · Applications · Chapter 6</p>
+<h1>Prediction</h1>
+<p class="lede">What the architectures of Part II are used for: cleaning up images, saying what's in them, where, and which pixel belongs to what; turning speech into text; linking images and language; and learning to act from rewards instead of labels.</p>
+
+<div class="legend-note">
+  <span class="chip added">Beyond the book</span> added or expanded material ·
+  <span class="chip modern">In today's systems</span> links to current models ·
+  <span class="chip intuition">Intuition</span> mental models
+  <br>Sections: <a href="#denoising">6.1 Denoising</a> · <a href="#classification">6.2 Classification</a> · <a href="#detection">6.3 Object detection</a> · <a href="#segmentation">6.4 Segmentation</a> · <a href="#speech">6.5 Speech recognition</a> · <a href="#clip">6.6 Text–image (CLIP)</a> · <a href="#rl">6.7 Reinforcement learning</a>
+</div>
+
+<p>A first category of applications, such as face recognition, sentiment analysis, object detection and speech recognition, consists of <strong>predicting an unknown value from an available signal</strong>. Each section below takes one task and asks three questions: what exactly is predicted, what the network's output looks like, and where the training data comes from. The answer to the last one is often the most interesting.</p>
+
+<div class="box">
+  <span class="label">Intuition · one recipe, many tasks</span>
+  <p>Every task in this chapter is the same recipe from Chapters 1–3. Pick an output format (one label, a set of boxes, a label per pixel, a sequence of tokens, a vector, a value per action), pick a loss that compares it to the target (cross-entropy, MSE, contrastive), and train a backbone from Part II with SGD. What differs is the output format and the data. Once you see that, the "zoo" of computer vision and speech models becomes much less intimidating.</p>
+</div>
+
+<!-- ===================================================== 6.1 -->
+<h2 id="denoising">6.1 Image denoising</h2>
+<p>A direct use of deep models in image processing is to <strong>undo degradation</strong> by exploiting the statistical redundancy of images. The petals of a sunflower in a greyscale photo can be coloured with high confidence. The grainy texture of a table in a low-light photo can be corrected by averaging over a large area that's probably uniform.</p>
+<p>A <strong>denoising autoencoder</strong> takes a degraded signal \(\tilde X\) and computes an estimate of the original \(X\). For images it's a convolutional network, often with skip connections that combine early and late representations at the same resolution (the U-Net of §4.7), and sometimes attention layers to relate distant parts of the image.</p>
+<p>It's trained on many clean samples paired with degraded versions. The degraded versions can be captured in bad conditions (low light, poor focus) or, much more cheaply, <strong>generated algorithmically</strong> from clean images: convert to greyscale, shrink, add noise, or compress aggressively with a lossy codec. <em>Where the data comes from:</em> any collection of clean photos, degraded on the fly. No human labelling is needed.</p>
+<p>The standard loss is the MSE summed over pixels. Then the model learns to output the <strong>best average clean image</strong> given the degraded one, the conditional expectation \(\mathbb{E}[X\mid\tilde X]\). That's a problem when \(X\) isn't fully determined by \(\tilde X\): where several clean images are plausible, the output is their average, which can look unrealistically <strong>blurry</strong>.</p>
+
+<div class="demo" data-demo="denoise">
+  <canvas aria-label="A blurred, noisy observation of a step edge with the MSE-optimal reconstruction and sharp posterior samples"></canvas>
+  <div class="controls">
+    <label><span>Blur of the degradation = <b data-out="blur"></b></span><input type="range" data-k="blur" min="0" max="8" step="0.5" value="6"></label>
+    <label><span>Noise = <b data-out="noise"></b></span><input type="range" data-k="noise" min="0.02" max="0.5" step="0.02" value="0.34"></label>
+  </div>
+  <div class="buttons"><button data-action="new">New random edge</button></div>
+  <p class="hint">The clean signals here are all <strong>sharp steps</strong>, a 1D stand-in for an object's edge. Grey dots: the blurred, noisy observation. Dashed: the true edge. Purple bars: where the edge could be, given what we see (computed exactly with Bayes' rule). Green: three equally plausible sharp reconstructions. <strong>Red: the MSE-optimal output</strong>, the average of all plausible edges, which is a smooth ramp that matches <em>no</em> clean signal. Increase blur or noise: uncertainty widens and the red ramp gets blurrier. Reduce both and red becomes sharp, because there's nothing left to average.</p>
+</div>
+
+<div class="box added">
+  <span class="label">Beyond the book · from denoising to image generation</span>
+  <p>The way out of the blur is to stop asking for the <em>average</em> plausible image and instead <strong>sample one</strong> plausible image, like the green curves. That's the move from prediction to generation, and it's exactly what diffusion models (§7.2) do. Remarkably, they do it with a denoiser trained on MSE: they take many small denoising steps, each only slightly blurry, and re-inject a bit of noise between steps. Image generators like Stable Diffusion are, at their core, the denoising autoencoder of this section applied repeatedly. Keep this demo in mind for Chapter 7.</p>
+</div>
+
+<div class="box modern">
+  <span class="label">In today's systems · denoisers you use every day</span>
+  <p>Phone "night mode" merges a burst of noisy frames and runs a learned denoiser. Video-game upscalers (NVIDIA DLSS, AMD FSR 4) render at low resolution and use a network to reconstruct the high-resolution frame. Video calls use learned noise suppression on audio. Film restoration, colourisation and "enhance" features are the same recipe with different degradations.</p>
+</div>
+
+<!-- ===================================================== 6.2 -->
+<h2 id="classification">6.2 Image classification</h2>
+<p><strong>Image classification</strong> is the simplest way to extract meaning from an image: predict one class from a finite, predefined set. The standard models are convolutional networks such as ResNets (§5.2) and attention models such as ViT (§5.3), which output a vector of logits, one per class. Training just minimizes the cross-entropy (§3.1).</p>
+<p>Performance usually improves with <strong>data augmentation</strong>: modifying training samples with hand-designed random transformations that don't change their meaning, such as cropping, scaling, mirroring or colour changes.</p>
+
+<div class="demo" data-demo="augment">
+  <canvas aria-label="Eight augmented versions of the same training image"></canvas>
+  <div class="buttons"><button data-action="again">New random augmentations</button></div>
+  <p class="hint">Each is still "a house". By showing the network a different random variant every epoch, you tell it what <em>doesn't</em> matter: position, scale, orientation, lighting, colour cast, partial occlusion. That's an inductive bias (§1.3) delivered through the data instead of the architecture. Careful: the transformations must truly preserve the label. Flipping is fine for houses, but not for reading text, where a mirrored "b" becomes a "d".</p>
+</div>
+
+<div class="box modern">
+  <span class="label">In today's systems · from ImageNet to foundation backbones</span>
+  <p>ImageNet top-1 accuracy (1,000 classes) went from about 63% with AlexNet in 2012 (top-5 error 15.3%, against 26.2% for the next-best entry) to about 76% with ResNet-50 in 2015, and past 90% for the largest models today. Classification is now rarely trained from scratch. Teams start from a backbone pre-trained on huge data, often with self-supervised (DINOv2) or image–text (CLIP, §6.6) objectives, and fine-tune or even just fit a linear classifier on top.</p>
+</div>
+
+<!-- ===================================================== 6.3 -->
+<h2 id="detection">6.3 Object detection</h2>
+<p><strong>Object detection</strong> is harder: given an image, predict the <strong>classes and positions</strong> of the objects of interest. A position is a rectangular <strong>bounding box</strong> with four coordinates \((x_1,y_1,x_2,y_2)\), and each training image comes with a list of such boxes, each labelled with its object's class.</p>
+<p>The standard approach, exemplified by the <strong>Single Shot Detector</strong> (SSD, Liu et al., 2015), uses a convnet that produces a sequence of representations \(Z_s\) of size \(D_s\times H_s\times W_s\), \(s = 1,\dots,S\), with decreasing spatial resolution down to \(1\times1\) for \(s=S\). Each one covers the whole image, so its \(h,w\) indices split the image into regular squares that get coarser as \(s\) increases.</p>
+<p>From §4.2, the feature vector \(Z_s[\cdot,h,w]\) describes an area of the image, its <strong>receptive field</strong>, which is larger than its square but centred on it. So any bounding box can be matched unambiguously to one \((s,h,w)\): the <strong>scale</strong> \(s\) from the box size \(\max(x_2-x_1,\,y_2-y_1)\), and the <strong>cell</strong> \(h,w\) from the box centre \(\big(\tfrac{y_1+y_2}{2},\tfrac{x_1+x_2}{2}\big)\).</p>
+<p>Detection is done by adding \(S\) convolutional layers, one per \(Z_s\), each computing for every \(h,w\) the coordinates of a bounding box and its logits. With \(C\) object classes there are \(C+1\) logits, the extra one meaning <strong>"no object"</strong>, so each of these convolutions has \(4 + C + 1\) output channels. SSD actually predicts several boxes per \((s,h,w)\), each dedicated to a fixed range of aspect ratios: tall, square or wide. These templates are called <strong>default boxes</strong> or <strong>anchors</strong>.</p>
+
+<div class="demo" data-demo="detect">
+  <div class="controls">
+    <label><span>View</span>
+      <select data-k="mode">
+        <option value="anchors">Matching ground-truth boxes to scales and cells</option>
+        <option value="raw">Raw detector output (before clean-up)</option>
+        <option value="nms">After non-maximum suppression</option>
+      </select></label>
+    <label class="det-anchor"><span>Feature-map grid shown: <b data-out="scale"></b></span><input type="range" data-k="scale" min="0" max="3" step="1" value="0"></label>
+    <label class="det-nms"><span>NMS overlap threshold (IoU) = <b data-out="iou"></b></span><input type="range" data-k="iou" min="0.1" max="0.9" step="0.05" value="0.5"></label>
+  </div>
+  <canvas style="margin-top:.7rem;max-width:460px" aria-label="Scene with ground-truth boxes, detection grid, and candidate boxes"></canvas>
+  <div class="readout det-info" style="flex-direction:column;gap:.25rem"></div>
+  <p class="hint"><strong>Matching view:</strong> each object is assigned to the grid whose cells suit its size (small car and sun → fine 8×8 grid; house and tree → 4×4) and to the cell containing its centre (shaded). That cell's prediction head is the one trained to output this box. Hover over a cell to see its three default boxes (square, wide, tall). <strong>Raw / NMS views:</strong> a real detector fires several overlapping boxes per object, plus a few low-confidence false alarms. Non-maximum suppression keeps the highest-scoring box and removes others of the same class that overlap it by more than the threshold. Set the threshold too high and duplicates survive. These candidate boxes are simulated around the true objects, not produced by a trained network.</p>
+</div>
+
+<div class="box added">
+  <span class="label">Beyond the book · IoU and NMS, the glue of detection</span>
+  <p><strong>Intersection over union</strong> \(\text{IoU}(A,B) = |A\cap B|/|A\cup B|\) measures box overlap: 1 for identical boxes, 0 for disjoint ones. It's used three times. In training, to decide which anchor is responsible for which object. At inference, in <strong>non-maximum suppression</strong> (NMS) to remove duplicates. In evaluation, a detection usually counts as correct if its IoU with a true box is ≥ 0.5. The standard metric, <strong>mAP</strong> (mean average precision), averages precision over recall levels, classes and, on COCO, IoU thresholds from 0.5 to 0.95.</p>
+</div>
+
+<p>Labelling images with bounding boxes is slow human work, so detection training sets are expensive. The standard workaround is to <strong>fine-tune</strong> a convnet pre-trained on a large classification dataset (VGG-16 for the original SSD), replacing its final fully connected layers with the extra convolutional ones. Surprisingly, features learned only for classification can be repurposed for detection, even though detection involves regressing geometric quantities.</p>
+<p>In training, each ground-truth box is matched to its \((s,h,w)\) and contributes a loss made of a <strong>cross-entropy</strong> for the logits and a <strong>regression loss</strong>, such as MSE, for the box coordinates. Every \((s,h,w)\) with no matched box contributes only a cross-entropy term pushing it to predict "no object".</p>
+
+<div class="box modern">
+  <span class="label">In today's systems · YOLO, DETR and "detect anything"</span>
+  <ul>
+    <li><strong>YOLO</strong> ("You Only Look Once", from 2015 and now in its 10th+ version) is the same single-shot idea tuned for real-time speed. It's the default in industry, robotics and video analytics.</li>
+    <li><strong>DETR</strong> (2020) replaced anchors and NMS with a transformer that outputs a fixed-size <em>set</em> of boxes directly, matched one-to-one with ground truth during training. That's cleaner, at the cost of slower training.</li>
+    <li><strong>Open-vocabulary detectors</strong> (OWL-ViT, Grounding DINO) combine a detector with CLIP-style text embeddings (§6.6). You type "red backpack" and it finds red backpacks, with no fixed class list.</li>
+  </ul>
+</div>
+
+<!-- ===================================================== 6.4 -->
+<h2 id="segmentation">6.4 Semantic segmentation</h2>
+<p>The finest-grained task is <strong>semantic segmentation</strong>: predict, <em>for each pixel</em>, the class of the object it belongs to. A convnet can do this by outputting a map with as many channels as classes, holding logits for every pixel.</p>
+<p>A standard residual network can produce a dense output at input resolution, but as with detection the task needs <strong>multiple scales</strong>. Every object, or an informative enough part of it, must be fully captured somewhere in the model by the feature vector at a single position. So standard architectures <strong>downscale</strong> the image with convolutions, growing the receptive field, then <strong>upscale</strong> again with transposed convolutions or simpler methods such as bilinear interpolation, to predict at high resolution.</p>
+<p>A strict down-then-up design can't make fine-grained final predictions, because all the information passed through a low-resolution representation at some point:</p>
+
+<div class="demo" data-demo="segment">
+  <canvas aria-label="Ground-truth segmentation and the best possible prediction at a given output stride"></canvas>
+  <div class="controls">
+    <label><span>Resolution the prediction is made at (output stride): <b data-out="stride"></b></span><input type="range" data-k="stride" min="0" max="4" step="1" value="0"></label>
+  </div>
+  <div class="readout"><span>Pixel accuracy <b data-out="acc"></b></span></div>
+  <div class="readout seg-iou"></div>
+  <p class="hint">Right: the <em>best possible</em> segmentation if the model can only decide one class per stride × stride block, as when the last decision happens in a downscaled feature map. That's the majority class in each block, upsampled, with no network involved. Even this ideal coarse predictor scores high pixel accuracy because sky and grass dominate, yet small objects suffer badly: look at the car and sun IoU at stride 32. That's why segmentation is scored by per-class <strong>IoU</strong>, not pixel accuracy, and why architectures carry high-resolution detail around the bottleneck.</p>
+</div>
+
+<p>Models that downscale and upscale <strong>in series</strong> fix this with <strong>skip connections</strong> from layers at a given resolution before downscaling to layers at the same resolution after upscaling (Long et al., 2014; Ronneberger et al., 2015, the U-Net). Models that work <strong>in parallel</strong> after a convolutional backbone, such as the Pyramid Scene Parsing Network (Zhao et al., 2016), compute features at several scales, upscale them all, and concatenate them before the final per-pixel prediction.</p>
+<p>Training uses an ordinary <strong>cross-entropy summed over all pixels</strong>. As with detection, it can start from a network pre-trained on large-scale classification to compensate for scarce segmentation labels.</p>
+
+<div class="box modern">
+  <span class="label">In today's systems · Segment Anything</span>
+  <p>Semantic segmentation labels pixels with classes ("car"). <strong>Instance</strong> segmentation also separates objects ("car #1, car #2"), and <strong>panoptic</strong> segmentation does both for every pixel. Meta's <strong>Segment Anything</strong> (SAM, 2023) changed the field by being <em>promptable</em>: click a point or draw a box and it returns the mask of whatever is there, for any kind of object. Its data engine is a lesson in itself. Annotators corrected the model's masks, the model was retrained on them, and the loop repeated until it could label automatically, producing 1.1 billion masks on 11 million images. SAM 2 (2024) extends this to video.</p>
+</div>
+
+<!-- ===================================================== 6.5 -->
+<h2 id="speech">6.5 Speech recognition</h2>
+<p><strong>Speech recognition</strong> converts a sound sample into a sequence of words. There have been many approaches historically, but a conceptually simple recent one (Radford et al., 2022, the <strong>Whisper</strong> model) casts it as <strong>sequence-to-sequence translation</strong> and solves it with a standard encoder–decoder transformer (§5.3).</p>
+<p>The sound is first converted into a <strong>spectrogram</strong>, a 1D sequence of shape \(T\times D\) giving at each time step the energy in \(D\) frequency bands. The text is encoded with the BPE tokenizer (§3.2).</p>
+
+<div class="demo" data-demo="spectro">
+  <div class="controls">
+    <label><span>Sound (synthesized in your browser)</span>
+      <select data-k="sound">
+        <option value="syllables" selected>Speech-like syllables: "s-a-t-i-s-uh"</option>
+        <option value="vowels">Vowel /a/ then /i/ (same pitch)</option>
+        <option value="chirp">Rising whistle (chirp)</option>
+        <option value="notes">Two musical notes, then noise</option>
+      </select></label>
+  </div>
+  <div class="buttons"><button data-action="play">▶ Play sound</button></div>
+  <canvas class="wave" style="margin-top:.6rem" aria-label="Waveform"></canvas>
+  <canvas class="spec" style="margin-top:.4rem" aria-label="Log-mel spectrogram"></canvas>
+  <div class="readout"><span>Spectrogram: <b data-out="frames"></b></span></div>
+  <p class="hint">Top: the raw waveform, 16,000 numbers per second, hard to read. Bottom: the <strong>log-mel spectrogram</strong>, computed here exactly as Whisper does it: 25 ms windows every 10 ms, energies pooled into 80 bands spaced like human pitch perception (the mel scale), then a logarithm. Time runs left to right, pitch bottom to top. Vowels show up as horizontal stripes (the harmonics of the voice) with bright bands called <em>formants</em>. Compare /a/ and /i/: same pitch, different formants, and that difference <em>is</em> the vowel. The "s" sounds are hiss high up, and "t" is a brief vertical burst. A speech recognizer learns to read this picture.</p>
+</div>
+
+<p>The spectrogram goes through a few 1D convolutional layers, and the result is fed into the transformer's encoder. The decoder directly generates a sequence of tokens for whichever task was requested. Training covered several objectives: transcribing English or other languages, translating any language into English, and detecting non-speech segments such as background music or ambient noise.</p>
+<p>This lets the model use <strong>extremely large datasets</strong> that combine many kinds of sound sources with diverse ground truth. <em>Where the data comes from:</em> about 680,000 hours of audio from the web paired with existing transcripts, which are imperfect, "weak" labels, but plentiful.</p>
+<p>Although the goal is a transcription as deterministic as possible, formally the model <strong>samples a text distribution conditioned on a sound</strong>, which makes it a synthesis process. Its decoder is in fact very similar to the generative model of §7.1.</p>
+
+<div class="box added">
+  <span class="label">Beyond the book · how Whisper is told what to do</span>
+  <p>Whisper processes audio in 30-second chunks: 3,000 spectrogram frames, halved to 1,500 encoder positions by a stride-2 convolution. The decoder's output starts with a few <strong>special tokens</strong> that set the task, for example <code>&lt;|startoftranscript|&gt; &lt;|fr|&gt; &lt;|translate|&gt; &lt;|notimestamps|&gt;</code>, then generates the text. One network, many tasks, selected by a prompt. That's a preview of how LLMs are steered (§7.1, §8.1). The generative nature has a known side effect: given silence or noise, Whisper sometimes <strong>hallucinates</strong> fluent text that was never spoken, because generating likely-looking text is what its decoder does.</p>
+</div>
+
+<div class="box modern">
+  <span class="label">In today's systems · voice in, voice out</span>
+  <p>Speech is moving inside the LLM. Instead of a separate recognizer → text → LLM → text-to-speech pipeline, recent voice assistants turn audio into discrete <strong>audio tokens</strong> with a neural codec and let one transformer read and write them directly, alongside text. That preserves tone, emotion and timing, and cuts latency enough for natural back-and-forth conversation.</p>
+</div>
+
+<!-- ===================================================== 6.6 -->
+<h2 id="clip">6.6 Text–image representations</h2>
+<p>A powerful approach to image understanding is to learn <strong>consistent image and text representations</strong>, so that an image and a text describing it map to the same feature vector.</p>
+<p><strong>CLIP</strong> (Contrastive Language-Image Pre-training, Radford et al., 2021) combines an <strong>image encoder</strong> \(f\), a ViT, and a <strong>text encoder</strong> \(g\), a GPT (§5.3). To use a GPT as a text encoder rather than a generator, an "end of sentence" token is appended to the input, and its last-layer representation is taken as the embedding, of dimension 512 to 1024 depending on the configuration.</p>
+<p>Both models are trained from scratch on <strong>400 million image–text pairs</strong> \((i_k,t_k)\) collected from the internet. <em>Where the data comes from:</em> images and their captions or alt text, as published on the web. Nobody labelled anything for CLIP. Training uses ordinary mini-batch SGD with a <strong>contrastive loss</strong>. The embeddings of all \(N\) images and \(N\) texts in a mini-batch are computed, and a cosine similarity is computed between every image and every text, not just within pairs, giving an \(N\times N\) matrix of scores:</p>
+$$l_{m,n} = f(i_m)\cdot g(t_n),\qquad m,n = 1,\dots,N.$$
+<p>The model is trained with cross-entropy so that, for every \(n\), the scores \(l_{1,n},\dots,l_{N,n}\), read as logits, predict \(n\), and likewise for \(l_{n,1},\dots,l_{n,N}\). In other words, for all \(n\ne m\), the matching score \(l_{n,n}\) must clearly beat both \(l_{n,m}\) and \(l_{m,n}\). This is the InfoNCE loss already met in §3.1.</p>
+
+<div class="demo" data-demo="clip">
+  <canvas class="plane" aria-label="Image and caption embeddings on the unit circle, plus zero-shot caption probabilities"></canvas>
+  <canvas class="mat" style="margin-top:.6rem" aria-label="Image-caption similarity matrix"></canvas>
+  <div class="readout">
+    <span>Steps <b data-out="steps">0</b></span>
+    <span>Contrastive loss <b data-out="loss">–</b></span>
+    <span>Pairs matched correctly <b data-out="acc">–</b></span>
+  </div>
+  <div class="buttons">
+    <button data-action="train">▶ Train</button>
+    <button data-action="reset">Restart from new random encoders</button>
+  </div>
+  <p class="hint">A miniature CLIP, really trained in your browser. Eight concepts each have an "image" and a "caption", generated from a hidden concept vector by two <em>different</em> random projections, so the two kinds of input look nothing alike. Two tiny encoders (one per modality) map them onto the unit circle (squares = images, circles = captions). Press Train: the symmetric contrastive loss pulls each matching pair together and pushes everything else apart, so the matrix diagonal lights up. Click any square to run <strong>zero-shot classification</strong>: compare that image's embedding with every caption's and turn the similarities into probabilities. Real CLIP does this in 512–1,024 dimensions with thousands of concepts. Squeezed onto a 2D circle, the toy sometimes leaves two concepts too close to separate.</p>
+</div>
+
+<p>Once trained, the model can do <strong>zero-shot prediction</strong>: classify a signal without any training examples for the task. You define candidate classes with text descriptions, embed them, and pick the description whose embedding is most similar to the image's.</p>
+<p>And because web captions are often detailed, the model has to capture richer image representations than classification would need, picking up cues beyond the bare class. This shows in excellent performance on hard benchmarks such as ImageNet-A, which was built specifically to defeat the cues standard classifiers rely on.</p>
+
+<div class="box modern">
+  <span class="label">In today's systems · CLIP's long reach</span>
+  <ul>
+    <li>CLIP's best model reached 76.2% on ImageNet <strong>zero-shot</strong>, matching a ResNet-50 trained on ImageNet's 1.28 million labelled images, without seeing any of them. Even the prompt wording matters: "a photo of a {label}." works better than the bare label, an early example of prompt engineering.</li>
+    <li>Stable Diffusion 1.x used CLIP's <strong>text encoder</strong> to turn your prompt into the vectors that steer image generation (§7.2).</li>
+    <li>CLIP-style image encoders (CLIP, SigLIP) are the "eyes" of most multimodal LLMs: the ViT whose patch embeddings get fed to the language model (§5.3).</li>
+    <li>Image search ("find photos of a dog on a beach") and content moderation commonly run on CLIP-style embeddings.</li>
+  </ul>
+</div>
+
+<!-- ===================================================== 6.7 -->
+<h2 id="rl">6.7 Reinforcement learning</h2>
+<p>Many problems, such as strategy games or robot control, can be formalized with a discrete-time <strong>state</strong> process \(S_t\) and <strong>reward</strong> process \(R_t\) that can be influenced by choosing <strong>actions</strong> \(A_t\). If \(S_t\) is <strong>Markovian</strong>, meaning it alone carries as much information about the future as all past states, this is a <strong>Markov Decision Process</strong> (MDP).</p>
+<p>The classic goal is to find a <strong>policy</strong> \(\pi\), with \(A_t = \pi(S_t)\), that maximizes the expected <strong>return</strong>, the accumulated discounted reward,</p>
+$$\mathbb{E}\Big[\sum_{t\ge0}\gamma^t R_t\Big],\qquad 0&lt;\gamma&lt;1.$$
+<p>This is the standard setup of <strong>reinforcement learning</strong> (RL). It can be tackled through the optimal <strong>state–action value function</strong> \(Q(s,a)\): the expected return if you take action \(a\) in state \(s\) and then follow the optimal policy. It gives the optimal policy directly, \(\pi(s) = \operatorname{argmax}_a Q(s,a)\), and thanks to the Markov property it satisfies the <strong>Bellman equation</strong>:</p>
+$$Q(s,a) = \mathbb{E}\Big[R_t + \gamma \max_{a'} Q(S_{t+1},a') \;\Big|\; S_t = s, A_t = a\Big],$$
+<p>from which a training procedure for a parametric model \(Q(\cdot,\cdot\,;w)\) can be built.</p>
+
+<div class="box">
+  <span class="label">Intuition · Bellman in one sentence</span>
+  <p>"How good is it to do \(a\) here?" equals "what I get right away" plus "how good the best move is from where I land", discounted by \(\gamma\). Applied repeatedly, it propagates the value of a distant reward back, one step at a time, to the early decisions that led to it. \(\gamma\) sets the horizon: near 0 the agent is short-sighted, near 1 it plans far ahead.</p>
+</div>
+
+<div class="demo" data-demo="gridworld">
+  <canvas class="grid" aria-label="Gridworld with learned state values and policy arrows"></canvas>
+  <canvas class="curve" style="margin-top:.5rem" aria-label="Learning curve of episode returns"></canvas>
+  <div class="readout">
+    <span>Episodes <b data-out="eps">0</b></span>
+    <span>Steps <b data-out="steps">0</b></span>
+  </div>
+  <div class="controls">
+    <label><span>Discount γ = <b data-out="gamma"></b></span><input type="range" data-k="gamma" min="0.5" max="0.99" step="0.01" value="0.95"></label>
+    <label><span>Exploration ε = <b data-out="epsilon"></b></span><input type="range" data-k="epsilon" min="0" max="0.5" step="0.01" value="0.1"></label>
+    <label><span>Speed</span><input type="range" data-k="speed" min="0" max="3" step="1" value="2"></label>
+    <label style="flex-direction:row;align-items:center;gap:.4rem"><input type="checkbox" data-k="policy" checked> show greedy action arrows</label>
+  </div>
+  <div class="buttons">
+    <button data-action="run">▶ Run</button>
+    <button data-action="reset">Reset agent</button>
+  </div>
+  <p class="hint">Tabular Q-learning, the Bellman update with a lookup table instead of a network. The agent (yellow) starts top-left, pays −0.1 per step, gets +10 at the green goal and −10 in the red pit. It knows nothing about the map at first. Watch value (green shading) spread backwards from the goal, one Bellman step at a time, until the arrows form a route. The curve shows returns climbing from "lost and wandering" to the shortest route. Try <strong>ε = 0</strong> from a fresh agent: with no random exploration it can get stuck repeating its first habits. Try <strong>γ = 0.5</strong>: the goal's value fades within a few steps, so cells far away barely feel it.</p>
+</div>
+
+<p>To play classic <strong>Atari video games</strong>, Mnih et al. (2015) use as \(S_t\) the current frame together with the three before it, so that the Markov assumption is reasonable (one frame doesn't show which way the ball is moving). \(Q\) is a model called the <strong>Deep Q-Network</strong> (DQN): a small LeNet-like convnet (§5.2) with one output per possible action.</p>
+<p>Training alternates between playing and recording episodes, and building mini-batches of tuples \((s_n,a_n,r_n,s'_n)\sim(S_t,A_t,R_t,S_{t+1})\) sampled across stored episodes and time steps, then taking one SGD step on</p>
+$$\mathscr{L}(w) = \frac1N\sum_{n=1}^{N}\big(Q(s_n,a_n;w) - y_n\big)^2,$$
+<p>where \(y_n = r_n\) if the tuple ends an episode, and \(y_n = r_n + \gamma\max_a Q(s'_n,a;\bar w)\) otherwise. Here \(\bar w\) is a <strong>frozen copy</strong> of \(w\), so no gradient flows through it. This matters because the Bellman target is the <em>expectation</em> of \(y_n\) while the loss uses a single sample of it. Holding the target's weights fixed gives a better approximation of the gradient we actually want, and it stops the model from chasing a target that moves every time it updates.</p>
+<p>A key question is the policy used to collect episodes. Mnih et al. use the simple <strong>ε-greedy</strong> strategy: take a completely random action with probability ε, and the best action \(\operatorname{argmax}_a Q(s,a)\) otherwise. Some randomness is needed to <strong>explore</strong>. Training on roughly eight days' worth of gameplay produces accurate estimates of state values (the value rises visibly just before the ball breaks through a wall of bricks in Breakout) and reaches human-level performance on most of the 49 games tested.</p>
+
+<div class="box added">
+  <span class="label">Beyond the book · what makes RL different from everything else in this chapter</span>
+  <ul>
+    <li><strong>No labels, only rewards.</strong> Nobody tells the agent the right action. It finds out by trying, and the reward may come many steps after the decision that earned it. That's the <em>credit assignment</em> problem the Bellman equation addresses.</li>
+    <li><strong>The agent makes its own data.</strong> What it learns changes how it acts, which changes what data it sees. Hence the exploration problem, and why DQN keeps a large <strong>replay memory</strong> of past experience and samples from it at random, to break the correlations between consecutive frames.</li>
+    <li><strong>Value-based vs policy-based.</strong> DQN learns \(Q\) and acts greedily. The other big family, <strong>policy gradients</strong>, learns \(\pi\) directly: try something, and if it earned more reward than expected, make it more likely. That's the family used for LLMs, below.</li>
+  </ul>
+</div>
+
+<div class="box modern">
+  <span class="label">In today's systems · RL is how assistants and "reasoning" models are made</span>
+  <ul>
+    <li><strong>Games:</strong> AlphaGo (2016) combined policy and value networks with tree search and beat Lee Sedol at Go. AlphaZero (2017) learned chess, shogi and Go purely from self-play.</li>
+    <li><strong>RLHF:</strong> in the final stage of training an assistant (§3.6), the LLM is the policy, each generated token is an action, and the reward comes from a model trained on human preferences. A policy-gradient method (PPO, or simplified variants like DPO) nudges the LLM towards answers people prefer.</li>
+    <li><strong>Reasoning models</strong> (OpenAI's o1 in 2024, DeepSeek-R1 in 2025 and their successors) are trained with RL on problems whose answers can be <em>checked automatically</em>, such as maths with known results or code with tests. The model writes a long chain of thought, gets rewarded only if the final answer is right, and learns, without being shown how, to plan, check its work and backtrack. This is one of the most important developments since the book was written. §8.1 returns to it.</li>
+  </ul>
+</div>
+
+<!-- ===================================================== wrap-up -->
+<h2 id="takeaways">Key takeaways</h2>
+<ul>
+  <li>Every prediction task is "backbone + task-specific output + matching loss". The output format (label, boxes, pixel map, tokens, embedding, action values) is what changes.</li>
+  <li>Training with MSE predicts the <em>average</em> plausible answer, which blurs whenever the answer is ambiguous. Sampling instead of averaging is the step to generative models.</li>
+  <li>Detection matches each object to a scale and a cell, predicts box coordinates plus "class or nothing", and cleans up with IoU-based NMS. Segmentation needs large receptive fields <em>and</em> fine resolution, hence U-Nets and skip connections.</li>
+  <li>Labels are expensive, so practice relies on pre-trained backbones and cheap or weak supervision: synthetic degradations, web transcripts, alt-text captions.</li>
+  <li>Whisper turns speech recognition into translation from spectrogram to text, and CLIP aligns images and text through a contrastive loss, enabling zero-shot classification and serving as the eyes of multimodal models.</li>
+  <li>Reinforcement learning learns from reward rather than targets, via the Bellman equation (DQN) or policy gradients. The latter is now central to turning LLMs into assistants and reasoners.</li>
+</ul>
+
+<h2 id="check">Check yourself</h2>
+<div class="quiz">
+  <details>
+    <summary>1. A colourisation network trained with MSE turns a red-or-blue car into a brownish-grey car. Why?</summary>
+    <p>Given only the greyscale image, red and blue are both plausible. The MSE-optimal output is the conditional mean, and the average of red and blue is a muddy colour that matches neither. Fixing it needs a loss or model that commits to one plausible answer: adversarial losses, or a generative model that samples (Chapter 7).</p>
+  </details>
+  <details>
+    <summary>2. In SSD with C = 20 classes and 3 default boxes per cell, how many output channels does each detection convolution have?</summary>
+    <p>Each box needs 4 coordinates plus \(C+1 = 21\) logits, so 25 numbers. With 3 boxes per cell, the convolution outputs \(3\times25 = 75\) channels at every \(h,w\).</p>
+  </details>
+  <details>
+    <summary>3. Why do segmentation papers report mean IoU per class rather than pixel accuracy?</summary>
+    <p>Pixel accuracy is dominated by large regions such as sky, road and grass. A model that ignores small objects entirely can still score very high, as the segmentation demo showed at stride 32. Averaging IoU per class gives small classes equal weight and penalizes both missed and spurious pixels.</p>
+  </details>
+  <details>
+    <summary>4. How would you use CLIP to sort photos into "receipts", "screenshots" and "selfies" with no training?</summary>
+    <p>Embed the texts "a photo of a receipt", "a screenshot of a phone" and "a selfie" with the text encoder, and each photo with the image encoder. Assign each photo to the text with the highest cosine similarity, optionally applying a softmax to get probabilities. Rewording the prompts or averaging several phrasings per class usually improves results.</p>
+  </details>
+  <details>
+    <summary>5. Why does DQN compute its target with a frozen copy \(\bar w\) of the weights?</summary>
+    <p>The target \(r + \gamma\max_a Q(s',a)\) depends on the network itself. If it used the live weights, every update would also move the target, and training could chase its own tail and diverge. Freezing the target network for a while makes each step a stable regression problem, and it gives a better estimate of the intended gradient, since the loss uses a noisy sample of the Bellman target rather than its expectation.</p>
+  </details>
+  <details>
+    <summary>6. In the gridworld, what happens to the learned route if the step cost is −0.1 but γ is very small, say 0.5?</summary>
+    <p>The +10 at the goal is discounted by \(0.5^k\) after \(k\) steps, so from 10 steps away it's worth about 0.01, less than a single step's cost. Far-away cells barely feel the goal, and their values are dominated by the step cost and noise. The agent then behaves almost randomly far from the goal and finds the route mainly when it's close. A high γ is needed for long-horizon tasks.</p>
+  </details>
+</div>
+
+<nav class="chapter-nav">
+  <a class="prev" href="05-architectures.html"><small>← Previous</small>5 · Architectures</a>
+  <span class="placeholder"></span>
+</nav>
+</main>
+
+<footer>
+  Adapted from <a href="https://fleuret.org/public/lbdl.pdf"><em>The Little Book of Deep Learning</em></a> by François Fleuret (v1.3), licensed under
+  <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>. This adaptation rewords, reorganizes and adds material, and is shared under the same license. Additions are marked and are not the original author's.
+</footer>
+</body>
+</html>
